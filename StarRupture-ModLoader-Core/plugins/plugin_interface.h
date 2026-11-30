@@ -1022,9 +1022,16 @@
 //      layout change, and the bit needs no higher declared need.
 // --- v83 ---
 //
+// v84 (2026-11-30): Appends PluginSdkGlobals::findFunctionByName after gworld:
+//      the address of the engine's UClass::FindFunctionByName on the running
+//      build, so a plugin's Game-SDK can look its Blueprint events up on any
+//      build the version object map has a row for. Read it only when structSize
+//      covers it. No vtable or slot moves, and no earlier member moves.
+// --- v84 ---
+//
 #define PLUGIN_INTERFACE_VERSION_MIN 70
-#define PLUGIN_INTERFACE_VERSION_MAX 83
-#define PLUGIN_INTERFACE_VERSION 83
+#define PLUGIN_INTERFACE_VERSION_MAX 84
+#define PLUGIN_INTERFACE_VERSION 84
 
 // The lowest level every loader since v1.23.0 accepts (their MAX is 75 or higher). A plugin that
 // does not set PLUGIN_NEEDS_INTERFACE gets this one.
@@ -1825,6 +1832,16 @@ struct IPluginMemoryUtils
 //   appendString  FName::AppendString            (FName::AppendString)
 //   gworld        the engine's GWorld variable   (not the SDK's Offsets::GWorld,
 //                                                 which is a different global)
+//
+// v84. findFunctionByName is the engine's UClass::FindFunctionByName, for
+// looking a Blueprint event up by name on the running build:
+//
+//   UFunction* __fastcall(UClass* cls, FName name /* by value, 8 bytes */,
+//                         int includeSuper)
+//
+// 0 = not supplied for this build. A loader older than v84 hands over a shorter
+// struct: read the member only when structSize covers it. Call it on the game
+// thread.
 struct PluginSdkGlobals
 {
     uint32_t    structSize;     // sizeof(PluginSdkGlobals) as the loader sees it
@@ -1832,7 +1849,11 @@ struct PluginSdkGlobals
     uintptr_t   gnames;
     uintptr_t   appendString;
     uintptr_t   gworld;
+    uintptr_t   findFunctionByName;   // v84
 };
+
+static_assert(offsetof(PluginSdkGlobals, gworld)             == 32, "v72 members never move");
+static_assert(offsetof(PluginSdkGlobals, findFunctionByName) == 40, "v84 starts at the end of v72");
 
 struct IPluginEngineEvents
 {

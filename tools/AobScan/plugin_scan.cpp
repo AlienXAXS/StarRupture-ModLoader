@@ -1311,6 +1311,9 @@ namespace
 			{ "GNames",       ScanPatterns::GNames_NamePoolData,   &g_sdkGlobals.gnames },
 			{ "AppendString", ScanPatterns::FName_AppendString,    &g_sdkGlobals.appendString },
 			{ "GWorld",       ScanPatterns::GWorld_EngineLoopTick, &g_sdkGlobals.gworld },
+#ifdef MODLOADER_CLIENT_BUILD
+			{ "FindFunctionByName", ScanPatterns::UClass_FindFunctionByName, &g_sdkGlobals.findFunctionByName },
+#endif
 		};
 		g_sdkGlobals = PluginSdkGlobals{};
 		g_sdkGlobals.structSize = sizeof(PluginSdkGlobals);

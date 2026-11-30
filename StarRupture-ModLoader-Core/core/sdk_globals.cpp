@@ -35,6 +35,7 @@ namespace SdkGlobals
         uintptr_t               g_gNames = 0;
         uintptr_t               g_appendString = 0;
         uintptr_t               g_gWorld = 0;   // the engine's GWorld variable; 0 = not found
+        uintptr_t               g_findFunctionByName = 0;   // for plugins; stays 0 on a server
 
         // The registry row for a pattern, so the request is the one preflight
         // verified -- the same transform, the same kind check.
@@ -224,6 +225,14 @@ namespace SdkGlobals
         ModLoaderLogger::LogInfo(L"[SdkGlobals] SDK uses the %s GObjects and the %s FName::AppendString",
             g_gObjectsOverridden ? L"resolved" : L"built-in",
             appendString.address ? L"resolved" : L"built-in");
+
+#ifdef MODLOADER_CLIENT_BUILD
+        // Only plugins take this one, so a miss touches nothing else. Resolved
+        // here, before any hook is installed on the function.
+        Global findFunction { "FindFunctionByName", ScanPatterns::UClass_FindFunctionByName, 0 };
+        if (Resolve(findFunction))
+            g_findFunctionByName = findFunction.address;
+#endif
     }
 
     bool VerifyGObjects()
@@ -287,11 +296,16 @@ namespace SdkGlobals
                     withheld.c_str());
                 return nullptr;
             }
-            value = { static_cast<uint32_t>(sizeof(PluginSdkGlobals)), gObjects, g_gNames, g_appendString, g_gWorld };
+            value = { static_cast<uint32_t>(sizeof(PluginSdkGlobals)), gObjects, g_gNames, g_appendString, g_gWorld,
+                g_findFunctionByName };
             const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
             const auto rva = [base](uintptr_t address) { return static_cast<unsigned long long>(address ? address - base : 0); };
-            ModLoaderLogger::LogInfo(L"[SdkGlobals] Handed to plugins on CL-%u: GObjects base+0x%llX, GNames base+0x%llX, AppendString base+0x%llX, GWorld base+0x%llX (0 = not found)",
-                VersionMap::RunningExe().cl, rva(gObjects), rva(g_gNames), rva(g_appendString), rva(g_gWorld));
+            wchar_t lookup[64] = L"";
+#ifdef MODLOADER_CLIENT_BUILD
+            swprintf_s(lookup, L", FindFunctionByName base+0x%llX", rva(g_findFunctionByName));
+#endif
+            ModLoaderLogger::LogInfo(L"[SdkGlobals] Handed to plugins on CL-%u: GObjects base+0x%llX, GNames base+0x%llX, AppendString base+0x%llX, GWorld base+0x%llX%s (0 = not found)",
+                VersionMap::RunningExe().cl, rva(gObjects), rva(g_gNames), rva(g_appendString), rva(g_gWorld), lookup);
             return &value;
         }();
         return globals;

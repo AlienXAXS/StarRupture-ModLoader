@@ -39,7 +39,9 @@ namespace SdkGlobals
     // against Offsets::; a miss keeps that one on Offsets::, exactly as
     // before. GNames and GWorld are logged only -- the SDK has no run-time
     // entry point for either, and its Offsets:: values for them are not the
-    // engine globals. Does nothing on an exe VersionMap::ServesExe refuses.
+    // engine globals. The client also finds UClass::FindFunctionByName, which
+    // only plugins take (PluginSdkGlobals::findFunctionByName). Does nothing on
+    // an exe VersionMap::ServesExe refuses.
     void ResolveAndApply();
 
     // Checks that the GObjects the SDK now uses has the shape of the engine's
