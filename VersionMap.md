@@ -313,6 +313,23 @@ built CL, and for missing core globals (`GetSdkGlobals`); see [Admission](#admis
 tab shows a plugin with features off as `Loaded (N off)`; the README has the
 tab's states.
 
+## Game-SDK globals
+
+`GetSdkGlobals` hands a plugin a `PluginSdkGlobals`: GObjects, GNames, `FName::AppendString` and
+GWorld, and from plugin interface v84 `findFunctionByName`.
+
+`findFunctionByName` is the address of the engine's `UClass::FindFunctionByName` on the running build:
+`UFunction* __fastcall(UClass*, FName, int includeSuper)`, with the `FName` (8 bytes) passed by value.
+With it a plugin's Game-SDK can look a Blueprint event up by name instead of calling an address that
+was right only on the build the SDK was generated for. The loader finds it through the version object
+map (version map) key `UClass::FindFunctionByName`.
+
+- 0 means it is not supplied for this build; on a dedicated server it is always 0. A 0 does not stop
+  the other globals being handed over.
+- A loader older than v84 hands over a shorter struct. Read the member only when `structSize` covers
+  it. A plugin that does this needs no higher declared interface.
+- Call it on the game thread.
+
 ## Admission
 
 Each plugin is judged against the build it was compiled for, not the loader's. `PluginInfo` ends
