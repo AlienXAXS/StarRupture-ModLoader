@@ -41,11 +41,14 @@
 // (ACrGatherableBaseActor::ICrGatherableInterface) is where that base sits
 // inside the class, with the base's size.
 //
-// Three field rows describe plain C++ types and were not read from the PDB.
+// Six field rows were not read from the PDB. Three describe plain C++ types.
 // FObjectKey::ObjectIndex and FObjectKey::ObjectSerialNumber are the engine's
 // two int32 members in declaration order, as FWeakObjectPtr has them in the
 // server SDK. TClassMap<EClassRepNodeMapping>::Map is the 0x50-byte TMap at the
 // end of the 0x80-byte ClassRepNodePolicies member, behind its TFunction.
+// The other three are FCrMinedResource's size and members. The server SDK has
+// the 0x10-byte size and ResourceItem at 0x8. Count is an int32 at offset 0 that
+// is not reflected (the SDK shows padding there), read from the server build.
 #pragma once
 
 #include "hooks/game/version_map_built.h"
@@ -155,7 +158,7 @@ inline constexpr std::array<FunctionRow, 46> kServerFunctionRows = {{
 	{ 127004, 0x2E3595FF, 0x0E2A8000, 1, 0x00000000, false, nullptr, 0, -1, -1, 0x03BE9E90, nullptr },
 }};
 
-inline constexpr std::array<FieldRow, 120> kServerFieldRows = {{
+inline constexpr std::array<FieldRow, 123> kServerFieldRows = {{
 	// AActor::Owner
 	{ 127004, 0x158, 0x8, 0x00, nullptr },
 	// AActor::bAlwaysRelevant
@@ -280,6 +283,12 @@ inline constexpr std::array<FieldRow, 120> kServerFieldRows = {{
 	{ 127004, 0x0, 0x4, 0x00, nullptr },
 	// FCrMassTemperatureFragment::LastUpdateTime
 	{ 127004, 0x78, 0x4, 0x00, nullptr },
+	// FCrMinedResource
+	{ 127004, 0x0, 0x10, 0x00, nullptr },
+	// FCrMinedResource::Count
+	{ 127004, 0x0, 0x4, 0x00, nullptr },
+	// FCrMinedResource::ResourceItem
+	{ 127004, 0x8, 0x8, 0x00, nullptr },
 	// FCrPlayersMapMenuState
 	{ 127004, 0x0, 0x50, 0x00, nullptr },
 	// FCrSaveGameData
@@ -447,7 +456,7 @@ inline constexpr std::array<Index, 46> kServerFunctions = {{
 	{ "UWorld::GetSubsystem<UMassEntitySubsystem>", 45, 1 },
 }};
 
-inline constexpr std::array<Index, 120> kServerFields = {{
+inline constexpr std::array<Index, 123> kServerFields = {{
 	{ "AActor::Owner", 0, 1 },
 	{ "AActor::bAlwaysRelevant", 1, 1 },
 	{ "ACrGameStateBase::WaveTimerActor", 2, 1 },
@@ -510,64 +519,67 @@ inline constexpr std::array<Index, 120> kServerFields = {{
 	{ "FCrMassSaveData::StabilitySubsystemState", 59, 1 },
 	{ "FCrMassTemperatureFragment::CurrentHeat", 60, 1 },
 	{ "FCrMassTemperatureFragment::LastUpdateTime", 61, 1 },
-	{ "FCrPlayersMapMenuState", 62, 1 },
-	{ "FCrSaveGameData", 63, 1 },
-	{ "FCrSaveGameData::GameVersion", 64, 1 },
-	{ "FCrSaveGameData::Level", 65, 1 },
-	{ "FCrSaveGameData::Timestamp", 66, 1 },
-	{ "FCrSaveGameData::WorldAudioTimeSeconds", 67, 1 },
-	{ "FCrSaveGameData::WorldRealTimeSeconds", 68, 1 },
-	{ "FCrSaveGameData::WorldTimeSeconds", 69, 1 },
-	{ "FCrSaveGameData::WorldUnpausedTimeSeconds", 70, 1 },
-	{ "FCrZiplineReplicatorSaveData", 71, 1 },
-	{ "FCrZiplineSaveData", 72, 1 },
-	{ "FGameStateSaveData", 73, 1 },
-	{ "FHttpServerRequest::Verb", 74, 1 },
-	{ "FMassActorFragment::Actor", 75, 1 },
-	{ "FMassEnemyHealthFragment::HP", 76, 1 },
-	{ "FMassEntityManager::ConstSharedFragmentsContainer", 77, 1 },
-	{ "FObjectKey::ObjectIndex", 78, 1 },
-	{ "FObjectKey::ObjectSerialNumber", 79, 1 },
-	{ "FTransform::Translation", 80, 1 },
-	{ "FTransformFragment::Transform", 81, 1 },
-	{ "FUObjectItem::SerialNumber", 82, 1 },
-	{ "TClassMap<EClassRepNodeMapping>::Map", 83, 1 },
-	{ "UAuItemDataBase::ItemName", 84, 1 },
-	{ "UAuItemDataBase::UniqueItemName", 85, 1 },
-	{ "UAuItemDataBaseSubsystem::ItemDataBaseArray", 86, 1 },
-	{ "UCrDedicatedServerSettingsComp::SaveGameInterval", 87, 1 },
-	{ "UCrDedicatedServerSettingsComp::SaveGameName", 88, 1 },
-	{ "UCrDedicatedServerSettingsComp::SessionName", 89, 1 },
-	{ "UCrDedicatedServerSettingsComp::bLoadSavedGame", 90, 1 },
-	{ "UCrDedicatedServerSettingsComp::bStartNewGame", 91, 1 },
-	{ "UCrEnviroWaveSubsystem::CurrentFadeoutSubstage", 92, 1 },
-	{ "UCrEnviroWaveSubsystem::CurrentGrowbackSubstage", 93, 1 },
-	{ "UCrEnviroWaveSubsystem::CurrentPreWaveSubstage", 94, 1 },
-	{ "UCrEnviroWaveTimerSubsystem::NextWaveTimer", 95, 1 },
-	{ "UCrEnviroWaveTimerSubsystem::TimerActor", 96, 1 },
-	{ "UCrEnviroWaveTimerSubsystem::bStopWaves", 97, 1 },
-	{ "UCrEnviroWaveTimerSubsystem::bWaitingForNextWave", 98, 1 },
-	{ "UCrGameInstance::ServerSessionName", 99, 1 },
-	{ "UCrMassPersistentIDSubsystem::HandleIDMap", 100, 1 },
-	{ "UCrMassPersistentIDSubsystem::IDHandleMap", 101, 1 },
-	{ "UCrMassPersistentIDSubsystem::MaxID", 102, 1 },
-	{ "UCrReplicationGraph::ClassRepNodePolicies", 103, 1 },
-	{ "UCrSaveSubsystem::OnAfterSave", 104, 1 },
-	{ "UCrSaveSubsystem::OnPreSaveStart", 105, 1 },
-	{ "UCrSaveSubsystem::SaveData", 106, 1 },
-	{ "UMassActorSubsystem::ActorManager", 107, 1 },
-	{ "UMassEntitySubsystem::EntityManager", 108, 1 },
-	{ "UMassSignalSubsystem::CachedWorld", 109, 1 },
-	{ "UNetDriver::ClientConnections", 110, 1 },
-	{ "UObject::ClassPrivate", 111, 1 },
-	{ "UObject::InternalIndex", 112, 1 },
-	{ "UObject::OuterPrivate", 113, 1 },
-	{ "UWorld::AudioTimeSeconds", 114, 1 },
-	{ "UWorld::GameState", 115, 1 },
-	{ "UWorld::NetDriver", 116, 1 },
-	{ "UWorld::RealTimeSeconds", 117, 1 },
-	{ "UWorld::TimeSeconds", 118, 1 },
-	{ "UWorld::UnpausedTimeSeconds", 119, 1 },
+	{ "FCrMinedResource", 62, 1 },
+	{ "FCrMinedResource::Count", 63, 1 },
+	{ "FCrMinedResource::ResourceItem", 64, 1 },
+	{ "FCrPlayersMapMenuState", 65, 1 },
+	{ "FCrSaveGameData", 66, 1 },
+	{ "FCrSaveGameData::GameVersion", 67, 1 },
+	{ "FCrSaveGameData::Level", 68, 1 },
+	{ "FCrSaveGameData::Timestamp", 69, 1 },
+	{ "FCrSaveGameData::WorldAudioTimeSeconds", 70, 1 },
+	{ "FCrSaveGameData::WorldRealTimeSeconds", 71, 1 },
+	{ "FCrSaveGameData::WorldTimeSeconds", 72, 1 },
+	{ "FCrSaveGameData::WorldUnpausedTimeSeconds", 73, 1 },
+	{ "FCrZiplineReplicatorSaveData", 74, 1 },
+	{ "FCrZiplineSaveData", 75, 1 },
+	{ "FGameStateSaveData", 76, 1 },
+	{ "FHttpServerRequest::Verb", 77, 1 },
+	{ "FMassActorFragment::Actor", 78, 1 },
+	{ "FMassEnemyHealthFragment::HP", 79, 1 },
+	{ "FMassEntityManager::ConstSharedFragmentsContainer", 80, 1 },
+	{ "FObjectKey::ObjectIndex", 81, 1 },
+	{ "FObjectKey::ObjectSerialNumber", 82, 1 },
+	{ "FTransform::Translation", 83, 1 },
+	{ "FTransformFragment::Transform", 84, 1 },
+	{ "FUObjectItem::SerialNumber", 85, 1 },
+	{ "TClassMap<EClassRepNodeMapping>::Map", 86, 1 },
+	{ "UAuItemDataBase::ItemName", 87, 1 },
+	{ "UAuItemDataBase::UniqueItemName", 88, 1 },
+	{ "UAuItemDataBaseSubsystem::ItemDataBaseArray", 89, 1 },
+	{ "UCrDedicatedServerSettingsComp::SaveGameInterval", 90, 1 },
+	{ "UCrDedicatedServerSettingsComp::SaveGameName", 91, 1 },
+	{ "UCrDedicatedServerSettingsComp::SessionName", 92, 1 },
+	{ "UCrDedicatedServerSettingsComp::bLoadSavedGame", 93, 1 },
+	{ "UCrDedicatedServerSettingsComp::bStartNewGame", 94, 1 },
+	{ "UCrEnviroWaveSubsystem::CurrentFadeoutSubstage", 95, 1 },
+	{ "UCrEnviroWaveSubsystem::CurrentGrowbackSubstage", 96, 1 },
+	{ "UCrEnviroWaveSubsystem::CurrentPreWaveSubstage", 97, 1 },
+	{ "UCrEnviroWaveTimerSubsystem::NextWaveTimer", 98, 1 },
+	{ "UCrEnviroWaveTimerSubsystem::TimerActor", 99, 1 },
+	{ "UCrEnviroWaveTimerSubsystem::bStopWaves", 100, 1 },
+	{ "UCrEnviroWaveTimerSubsystem::bWaitingForNextWave", 101, 1 },
+	{ "UCrGameInstance::ServerSessionName", 102, 1 },
+	{ "UCrMassPersistentIDSubsystem::HandleIDMap", 103, 1 },
+	{ "UCrMassPersistentIDSubsystem::IDHandleMap", 104, 1 },
+	{ "UCrMassPersistentIDSubsystem::MaxID", 105, 1 },
+	{ "UCrReplicationGraph::ClassRepNodePolicies", 106, 1 },
+	{ "UCrSaveSubsystem::OnAfterSave", 107, 1 },
+	{ "UCrSaveSubsystem::OnPreSaveStart", 108, 1 },
+	{ "UCrSaveSubsystem::SaveData", 109, 1 },
+	{ "UMassActorSubsystem::ActorManager", 110, 1 },
+	{ "UMassEntitySubsystem::EntityManager", 111, 1 },
+	{ "UMassSignalSubsystem::CachedWorld", 112, 1 },
+	{ "UNetDriver::ClientConnections", 113, 1 },
+	{ "UObject::ClassPrivate", 114, 1 },
+	{ "UObject::InternalIndex", 115, 1 },
+	{ "UObject::OuterPrivate", 116, 1 },
+	{ "UWorld::AudioTimeSeconds", 117, 1 },
+	{ "UWorld::GameState", 118, 1 },
+	{ "UWorld::NetDriver", 119, 1 },
+	{ "UWorld::RealTimeSeconds", 120, 1 },
+	{ "UWorld::TimeSeconds", 121, 1 },
+	{ "UWorld::UnpausedTimeSeconds", 122, 1 },
 }};
 
 inline constexpr std::array<AbsentField, 0> kServerAbsentFields = {};
