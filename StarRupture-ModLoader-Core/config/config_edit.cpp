@@ -47,7 +47,7 @@ namespace ConfigEdit
 #ifdef MODLOADER_CLIENT_BUILD
 
 #include "config_manager.h"
-#include "UI/plugin_panel_registry.h"
+#include "config_notify.h"
 #include "hooks/input/keybind_registry.h"
 #include <algorithm>
 #include <cstdio>
@@ -61,7 +61,7 @@ namespace ConfigEdit
 {
     namespace
     {
-        // Plugin names compare the way FireConfigChanged and the INI file
+        // Plugin names compare the way plugin lookups and the INI file
         // system do: ignoring case.
         struct NameLess
         {
@@ -311,7 +311,7 @@ namespace ConfigEdit
         }
 
         // Outside the lock: a handler is allowed to call back in.
-        UI::PluginPanelRegistry::FireConfigChanged(pluginName, section, key, stored);
+        ConfigNotify::Fire(pluginName, section, key, stored);
     }
 
     void Commit(const char* pluginName, const char* section, const char* key)

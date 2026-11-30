@@ -36,13 +36,6 @@ namespace UI::PluginPanelRegistry
     void RegisterOnConfigChanged(const IPluginSelf* self, PluginConfigChangedCallback callback);
     void UnregisterOnConfigChanged(const IPluginSelf* self, PluginConfigChangedCallback callback);
 
-    // Drops every config-change callback the plugin still has registered. Call
-    // before the plugin's DLL is unloaded: a callback is an address inside that
-    // module, and the plugin's slot (so its self pointer) outlives the unload, so
-    // one the plugin failed to unregister would otherwise be called into unmapped
-    // memory the next time its config changes.
-    void ForgetConfigCallbacks(const IPluginSelf* self);
-
     // Open or close a panel using the handle returned by RegisterPanel.
     void SetPanelOpen(PanelHandle handle);
     void SetPanelClose(PanelHandle handle);
@@ -121,11 +114,6 @@ namespace UI::PluginPanelRegistry
     // Used by imgui_backend to decide whether to capture the mouse even when
     // the main modloader window is closed.
     bool AnyPanelOpen();
-
-    // Called by ConfigEdit to fire config-change notifications.
-    // pluginName is the plugin that owns the changed config file -- only
-    // callbacks registered by that plugin are invoked.
-    void FireConfigChanged(const char* pluginName, const char* section, const char* key, const char* newValue);
 
     // Renders "Open" buttons for panels belonging to pluginName (null = all).
     // Call from inside an ImGui window; handles Begin/End for each panel window.

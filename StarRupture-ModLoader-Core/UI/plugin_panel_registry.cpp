@@ -11,6 +11,7 @@
 #include "plugins/plugin_watchdog.h"
 #include "plugins/plugin_call_gate.h"
 #include "plugins/plugin_guard.h"
+#include "config/config_notify.h"
 #include "logging/logger.h"
 #include <mutex>
 #include <list>
@@ -37,17 +38,6 @@ namespace UI::PluginPanelRegistry
         unsigned serial;       // tells a re-used node from the entry a snapshot was taken of
     };
 
-    // Config-change callbacks are tagged with the registering plugin's stable
-    // IPluginSelf* identity (same pointer passed to PluginInit -- see
-    // PluginManager::LoadedPlugin::self) so FireConfigChanged can notify only
-    // the plugin whose config actually changed, via pointer comparison rather
-    // than a plugin-supplied name string.
-    struct ConfigCallbackEntry
-    {
-        PluginConfigChangedCallback callback;
-        const IPluginSelf* self;
-    };
-
     struct PanelClosedEntry
     {
         PluginPanelClosedCallback callback;
@@ -60,7 +50,6 @@ namespace UI::PluginPanelRegistry
 
     static std::mutex s_mutex;
     static std::list<PanelEntry> s_panels;   // list: insertion never invalidates existing pointers
-    static std::vector<ConfigCallbackEntry> s_configCallbacks;
     static std::vector<PanelClosedEntry> s_panelClosedCallbacks;
     // Token -> the module that acquired it (see ResolveCallerModule). A map
     // rather than a set purely so a leak can be attributed; the token identity
@@ -172,59 +161,12 @@ namespace UI::PluginPanelRegistry
 
     void RegisterOnConfigChanged(const IPluginSelf* self, PluginConfigChangedCallback callback)
     {
-        if (!callback) return;
-        std::lock_guard<std::mutex> lock(s_mutex);
-        ConfigCallbackEntry entry = {};
-        entry.callback = callback;
-        entry.self     = self;
-        s_configCallbacks.push_back(entry);
+        ConfigNotify::Register(self, callback);
     }
 
     void UnregisterOnConfigChanged(const IPluginSelf* self, PluginConfigChangedCallback callback)
     {
-        if (!callback) return;
-        std::lock_guard<std::mutex> lock(s_mutex);
-        s_configCallbacks.erase(
-            std::remove_if(s_configCallbacks.begin(), s_configCallbacks.end(),
-                           [&](const ConfigCallbackEntry& e) { return e.callback == callback && e.self == self; }),
-            s_configCallbacks.end());
-    }
-
-    void ForgetConfigCallbacks(const IPluginSelf* self)
-    {
-        std::lock_guard<std::mutex> lock(s_mutex);
-        s_configCallbacks.erase(
-            std::remove_if(s_configCallbacks.begin(), s_configCallbacks.end(),
-                           [&](const ConfigCallbackEntry& e) { return e.self == self; }),
-            s_configCallbacks.end());
-    }
-
-    void FireConfigChanged(const char* pluginName, const char* section, const char* key, const char* newValue)
-    {
-        // Resolve the changed config's owning plugin to its stable self pointer
-        // once, then filter callbacks by pointer identity instead of a string
-        // compare -- also sidesteps any case-sensitivity mismatch entirely.
-        const IPluginSelf* changedSelf = pluginName ? PluginManager::GetSelfForPlugin(pluginName) : nullptr;
-
-        PluginCallGate::Scope gate;   // before the callbacks are read
-        std::vector<PluginConfigChangedCallback> toCall;
-        {
-            std::lock_guard<std::mutex> lock(s_mutex);
-            for (auto& e : s_configCallbacks)
-                if (changedSelf && e.self == changedSelf)
-                    toCall.push_back(e.callback);
-        }
-        for (auto cb : toCall)
-        {
-            {
-                // An earlier one, or an unload, may have removed this one.
-                std::lock_guard<std::mutex> lock(s_mutex);
-                if (std::none_of(s_configCallbacks.begin(), s_configCallbacks.end(),
-                        [&](const ConfigCallbackEntry& e) { return e.callback == cb && e.self == changedSelf; }))
-                    continue;
-            }
-            PluginGuard::Invoke(cb, "config-changed callback", section, key, newValue);
-        }
+        ConfigNotify::Unregister(self, callback);
     }
 
     // Returns the PanelEntry* if the handle is a known registered panel, otherwise null.

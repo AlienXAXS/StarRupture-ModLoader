@@ -7,6 +7,7 @@
 
 #include "config/config_manager.h"
 #include "config/config_edit.h"
+#include "config/config_notify.h"
 #include "UI/plugin_panel_registry.h"
 
 #include <windows.h>
@@ -430,7 +431,7 @@ static void Test_CallbackPurgedOnUnload()
     CHECK(g_callsB.size() == 1);
 
     // The plugin is unloaded without having unregistered.
-    UI::PluginPanelRegistry::ForgetConfigCallbacks(&g_selfA);
+    ConfigNotify::Forget(&g_selfA);
 
     ConfigEdit::SetLive(kPluginA, "Drone", "Speed", "12");
     ConfigEdit::SetLive(kPluginB, "Sec", "K", "3");
@@ -443,8 +444,8 @@ static void Test_CallbackPurgedOnUnload()
     ConfigEdit::SetLive(kPluginA, "Drone", "Speed", "13");
     CHECK(g_callsA.size() == 2);
 
-    UI::PluginPanelRegistry::ForgetConfigCallbacks(&g_selfA);
-    UI::PluginPanelRegistry::ForgetConfigCallbacks(&g_selfB);
+    ConfigNotify::Forget(&g_selfA);
+    ConfigNotify::Forget(&g_selfB);
     DeleteFileW(IniPath(kPluginB).c_str());
 }
 
@@ -453,7 +454,7 @@ static void Test_CallbackPurgedOnUnload()
 // loader), so its paths that unmap a plugin -- unload all, unload one,
 // reload -- are read as source. Each must call ForgetRegistrations before
 // FreeLibrary, since afterwards the callback's address is freed memory, and
-// ForgetRegistrations must call ForgetConfigCallbacks. Delete any one call and
+// ForgetRegistrations must call ConfigNotify::Forget. Delete any one call and
 // this fails.
 static std::string StripLineComments(const std::string& src)
 {
@@ -529,7 +530,10 @@ static void Test_UnloadPathsPurgeCallbacks()
     CHECK(src.find("FreeLibrary(") == std::string::npos);
 
     // ForgetRegistrations drops the plugin's OnConfigChanged callbacks.
-    CHECK(FunctionBody(src, "static void ForgetRegistrations(LoadedPlugin& p)").find("ForgetConfigCallbacks(") != std::string::npos);
+    const std::string forget = FunctionBody(src, "static void ForgetRegistrations(LoadedPlugin& p)");
+    const size_t dropped = forget.find("ConfigNotify::Forget(&p.self);");
+    CHECK(dropped != std::string::npos);
+    CHECK(dropped < forget.find("#ifdef MODLOADER_CLIENT_BUILD"));   // on every build
 }
 
 // Choice entries carry their choices in description after the first '|'.

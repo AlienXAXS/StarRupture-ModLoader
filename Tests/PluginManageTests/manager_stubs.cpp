@@ -123,7 +123,6 @@ namespace UI
 	namespace PluginPanelRegistry
 	{
 		bool ForgetModule(HMODULE, DWORD) { return true; }
-		void ForgetConfigCallbacks(const IPluginSelf*) {}
 		void SetCurrentRegistrationPlugin(const char*) {}
 	}
 	namespace PluginWidgetRegistry { bool ForgetModule(HMODULE, DWORD) { return true; } }
@@ -200,3 +199,6 @@ namespace ModIndex
 	Fetcher::Fetcher(std::string, FetchFn, std::shared_ptr<const bool>) {}
 	Fetcher::~Fetcher() {}
 }
+
+#include "config/config_notify.h"
+namespace ConfigNotify { void Forget(const IPluginSelf*) {} }

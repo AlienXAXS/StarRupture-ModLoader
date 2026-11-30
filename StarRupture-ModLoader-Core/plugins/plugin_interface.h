@@ -24,7 +24,7 @@
 //   before OnPluginLoadHooks and PluginInit. Ask for a newer member through its PluginOpt accessor
 //   (PluginOptRegistry, PluginOptImages, PluginOptHostRules, PluginOptDL_AddTexturedTriangles,
 //   PluginOptServerAddress, PluginOptHostRulesState, PluginOptHostDenied, PluginOptSendToServerPlugin,
-//   PluginOptSendToClientPlugin): it returns nullptr
+//   PluginOptSendToClientPlugin, PluginOptConfigOnChanged, PluginOptConfigOffChanged): it returns nullptr
 //   unless the loader reported a level that has the member. Loaders
 //   below 80 never report, so on them every accessor above the plugin's need returns nullptr, even for a member
 //   that loader has. The plugin never reads past a loader's table.
@@ -1029,9 +1029,18 @@
 //      covers it. No vtable or slot moves, and no earlier member moves.
 // --- v84 ---
 //
+// v85 (2026-11-30): Appends IPluginConfig::RegisterOnChanged and
+//      UnregisterOnChanged after ValidateConfig, on every build: a plugin is told
+//      when one of its own settings is changed through the loader. It is the same
+//      list as IPluginUIEvents::RegisterOnConfigChanged, which only a client
+//      build has. Optional use needs no higher declared need: ask through
+//      PluginOptConfigOnChanged and PluginOptConfigOffChanged. No earlier
+//      member moves.
+// --- v85 ---
+//
 #define PLUGIN_INTERFACE_VERSION_MIN 70
-#define PLUGIN_INTERFACE_VERSION_MAX 84
-#define PLUGIN_INTERFACE_VERSION 84
+#define PLUGIN_INTERFACE_VERSION_MAX 85
+#define PLUGIN_INTERFACE_VERSION 85
 
 // The lowest level every loader since v1.23.0 accepts (their MAX is 75 or higher). A plugin that
 // does not set PLUGIN_NEEDS_INTERFACE gets this one.
@@ -1189,6 +1198,11 @@ struct IPluginLogger
 	void (*Error)(const IPluginSelf* self, const char* format, ...);
 };
 
+// Told that one of the plugin's own settings changed. The text pointers are
+// valid only during the call. A change made on the loader's Config tab arrives
+// on the render thread.
+typedef void (*PluginConfigChangedCallback)(const char* section, const char* key, const char* newValue);
+
 struct IPluginConfig
 {
 	bool  (*ReadString)(const IPluginSelf* self, const char* section, const char* key, char* outValue, int maxLen, const char* defaultValue);
@@ -1201,6 +1215,13 @@ struct IPluginConfig
 	bool  (*WriteBool)(const IPluginSelf* self, const char* section, const char* key, bool value);
 	bool  (*InitializeFromSchema)(const IPluginSelf* self, const ConfigSchema* schema);
 	void  (*ValidateConfig)(const IPluginSelf* self, const ConfigSchema* schema);
+#if PLUGIN_NEEDS_INTERFACE >= 85
+	// v85, every build. Told when one of this plugin's own settings is changed
+	// through the loader; the plugin's own Write* calls tell nobody. Pass the
+	// IPluginSelf received in PluginInit. Safe to call from any thread.
+	void  (*RegisterOnChanged)(const IPluginSelf* self, PluginConfigChangedCallback callback);    // v85
+	void  (*UnregisterOnChanged)(const IPluginSelf* self, PluginConfigChangedCallback callback);  // v85
+#endif
 };
 
 struct PluginXRef { uintptr_t address; bool isRelative; };
@@ -2862,8 +2883,6 @@ struct PluginWidgetDesc
 	PluginImGuiRenderCallback renderFn;
 	const PluginWindowHints*  windowHints;  // optional, may be nullptr
 };
-
-typedef void (*PluginConfigChangedCallback)(const char* section, const char* key, const char* newValue);
 
 // v43: Fired when a panel window is closed -- either via the ImGui titlebar
 // X button or via a plugin calling SetPanelClose (e.g. driving its own
@@ -4663,6 +4682,17 @@ static_assert(offsetof(IPluginNetworkChannel, SendPacketToServerPlugin) == PLUGI
 static_assert(offsetof(IPluginNetworkChannel, SendPacketToClientPlugin) == PLUGIN_OPT_OFFSET_SEND_TO_CLIENT_PLUGIN, "optional offset: SendPacketToClientPlugin");
 #endif
 
+constexpr size_t PLUGIN_OPT_OFFSET_CONFIG_ON_CHANGED      = 80;     // IPluginConfig::RegisterOnChanged, v85
+constexpr size_t PLUGIN_OPT_OFFSET_CONFIG_OFF_CHANGED     = 88;     // IPluginConfig::UnregisterOnChanged, v85
+static_assert(offsetof(IPluginConfig, ValidateConfig) == 72, "v70 layout");
+#if PLUGIN_NEEDS_INTERFACE >= 85
+static_assert(offsetof(IPluginConfig, RegisterOnChanged) == PLUGIN_OPT_OFFSET_CONFIG_ON_CHANGED, "optional offset: RegisterOnChanged");
+static_assert(offsetof(IPluginConfig, UnregisterOnChanged) == PLUGIN_OPT_OFFSET_CONFIG_OFF_CHANGED, "optional offset: UnregisterOnChanged");
+static_assert(sizeof(IPluginConfig) == 12 * sizeof(void*), "v85 layout");
+#else
+static_assert(sizeof(IPluginConfig) == 10 * sizeof(void*), "v70 layout");
+#endif
+
 // The slot of a table at a byte offset, read only after PluginHostHas said the table has it.
 template<class T>
 inline T PluginOptSlot(const void* table, size_t offset)
@@ -4749,6 +4779,21 @@ inline PluginSendToServerPluginFunc PluginOptSendToServerPlugin(const IPluginNet
 inline PluginSendToClientPluginFunc PluginOptSendToClientPlugin(const IPluginNetworkChannel* network)
 {
 	return (network && PluginHostHas(83)) ? PluginOptSlot<PluginSendToClientPluginFunc>(network, PLUGIN_OPT_OFFSET_SEND_TO_CLIENT_PLUGIN) : nullptr;
+}
+#endif
+
+#if PLUGIN_OPTIONAL_INTERFACE >= 85
+typedef void (*PluginConfigOnChangedFunc)(const IPluginSelf* self, PluginConfigChangedCallback callback);
+
+// IPluginConfig::RegisterOnChanged and UnregisterOnChanged. Null on an older loader.
+inline PluginConfigOnChangedFunc PluginOptConfigOnChanged(const IPluginConfig* config)
+{
+	return (config && PluginHostHas(85)) ? PluginOptSlot<PluginConfigOnChangedFunc>(config, PLUGIN_OPT_OFFSET_CONFIG_ON_CHANGED) : nullptr;
+}
+
+inline PluginConfigOnChangedFunc PluginOptConfigOffChanged(const IPluginConfig* config)
+{
+	return (config && PluginHostHas(85)) ? PluginOptSlot<PluginConfigOnChangedFunc>(config, PLUGIN_OPT_OFFSET_CONFIG_OFF_CHANGED) : nullptr;
 }
 #endif
 

@@ -1,5 +1,6 @@
 #include "config_manager.h"
 #include "config_edit.h"
+#include "config_notify.h"
 #include "logging/logger.h"
 #include <algorithm>
 #include <string>
@@ -713,7 +714,9 @@ namespace ModLoaderLogger
 		ConfigReadBool,
 		ConfigWriteBool,
 		ConfigInitializeFromSchema,
-		ConfigValidateConfig
+		ConfigValidateConfig,
+		ConfigNotify::Register,
+		ConfigNotify::Unregister
 	};
 
 	void InitializeConfigManager()
