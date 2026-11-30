@@ -126,6 +126,8 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 - A plugin's own `IPluginConfig::Write*` shows up in `ConfigEdit::Get` and the Config tab's copy, and
   does not fire `OnConfigChanged`.
 - A handler that clamps a value by calling `IPluginConfig::Write*` has its clamped value persisted by `Commit`.
+- The plugin's next read after a `Commit` has the new value, and text outside ASCII reads the same in
+  the table and through the plugin's `ReadString`.
 - A hand-edited INI that spells a section or key in another case still applies its Block state on load.
 - Forgetting a plugin's `OnConfigChanged` callbacks drops its own and leaves the next plugin's alone, and `FreeShutDownPlugin` (which every unload and reload frees through) calls `ForgetRegistrations` before it waits at the call gate and again before the free, which in turn calls that. The loader's plugin manager cannot be linked into a console program, so the second half is checked by reading `plugin_manager.cpp`; deleting any of those calls fails the test.
 

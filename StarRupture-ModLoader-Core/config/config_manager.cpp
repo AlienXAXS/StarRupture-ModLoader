@@ -33,6 +33,9 @@ namespace ModLoaderLogger
 	static std::unordered_map<std::wstring, PluginFileCache> g_fileCache;
 	static constexpr ULONGLONG kMtimeCheckIntervalMs = 500;
 
+	// Must always be accessed with g_configLock held. A caller that also holds
+	// the plugin manager's lock takes it first: nothing that holds g_configLock
+	// calls into the plugin manager.
 	static std::unordered_map<std::string, const ConfigSchema*> g_schemas;
 
 	static FILETIME GetFileMtime(const wchar_t* path)
@@ -65,14 +68,14 @@ namespace ModLoaderLogger
 	}
 
 	// Build path to plugin's config file
-	static bool GetPluginConfigPath(const IPluginSelf* self, wchar_t* outPath, int maxLen)
+	static bool GetPluginConfigPath(const char* pluginName, wchar_t* outPath, int maxLen)
 	{
-		if (!self || !self->name || !outPath || maxLen < MAX_PATH)
+		if (!pluginName || !outPath || maxLen < MAX_PATH)
 			return false;
 
 		// Convert plugin name to wide string
 		wchar_t wPluginName[256];
-		MultiByteToWideChar(CP_UTF8, 0, self->name, -1, wPluginName, 256);
+		MultiByteToWideChar(CP_UTF8, 0, pluginName, -1, wPluginName, 256);
 
 		// Build path: Plugins\config\PluginName.ini
 		swprintf_s(outPath, maxLen, L"%s\\%s.ini", g_configDirectory, wPluginName);
@@ -87,7 +90,7 @@ namespace ModLoaderLogger
 			return false;
 
 		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
+		if (!GetPluginConfigPath(self->name, configPath, MAX_PATH))
 			return false;
 
 		// Build "Section\nKey" cache key
@@ -127,13 +130,13 @@ namespace ModLoaderLogger
 		return true;
 	}
 
-	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
 	{
-		if (!g_configInitialized || !self || !self->name || !section || !key || !value)
+		if (!g_configInitialized || !pluginName || !section || !key || !value)
 			return false;
 
 		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
+		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
 			return false;
 
 		wchar_t wSection[256], wKey[256], wValue[1024];
@@ -162,12 +165,17 @@ namespace ModLoaderLogger
 
 #ifdef MODLOADER_CLIENT_BUILD
 		// Keep the loader's own copy of this plugin's values in step, so the
-		// Config tab shows what was just written. Not an OnConfigChanged: the
-		// writer has already applied its own change.
+		// Config tab shows what was just written. Not an OnConfigChanged: that
+		// is the caller's to fire, if the owner has not applied the change itself.
 		if (result)
-			ConfigEdit::NoteWritten(self->name, section, key, value);
+			ConfigEdit::NoteWritten(pluginName, section, key, value);
 #endif
 		return result != 0;
+	}
+
+	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)
+	{
+		return self && WriteStringForPlugin(self->name, section, key, value);
 	}
 
 	static int ConfigReadInt(const IPluginSelf* self, const char* section, const char* key, int defaultValue)
@@ -176,7 +184,7 @@ namespace ModLoaderLogger
 			return defaultValue;
 
 		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
+		if (!GetPluginConfigPath(self->name, configPath, MAX_PATH))
 			return defaultValue;
 
 		// Convert to wide strings
@@ -240,7 +248,7 @@ namespace ModLoaderLogger
 			return false;
 
 		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
+		if (!GetPluginConfigPath(self->name, configPath, MAX_PATH))
 			return false;
 
 		// Convert section and key to wide strings
@@ -576,10 +584,12 @@ namespace ModLoaderLogger
 			return false;
 		}
 
+		EnterCriticalSection(&g_configLock);
 		g_schemas[self->name] = schema;
+		LeaveCriticalSection(&g_configLock);
 
 		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
+		if (!GetPluginConfigPath(self->name, configPath, MAX_PATH))
 			return false;
 
 		// Convert plugin name for logging
@@ -772,20 +782,24 @@ namespace ModLoaderLogger
 
 	const ConfigSchema* GetPluginSchema(const char* pluginName)
 	{
-		if (!pluginName) return nullptr;
+		if (!g_configInitialized || !pluginName) return nullptr;
+
+		EnterCriticalSection(&g_configLock);
 		auto it = g_schemas.find(pluginName);
-		return (it != g_schemas.end()) ? it->second : nullptr;
+		const ConfigSchema* schema = (it != g_schemas.end()) ? it->second : nullptr;
+		LeaveCriticalSection(&g_configLock);
+		return schema;
 	}
 
 	void ForgetPluginSchema(const char* pluginName)
 	{
-		if (!pluginName) return;
+		if (!g_configInitialized || !pluginName) return;
 
-		auto it = g_schemas.find(pluginName);
-		if (it == g_schemas.end())
+		EnterCriticalSection(&g_configLock);
+		const bool dropped = g_schemas.erase(pluginName) != 0;
+		LeaveCriticalSection(&g_configLock);
+		if (!dropped)
 			return;
-
-		g_schemas.erase(it);
 
 		wchar_t wName[256] = {};
 		MultiByteToWideChar(CP_UTF8, 0, pluginName, -1, wName, 256);

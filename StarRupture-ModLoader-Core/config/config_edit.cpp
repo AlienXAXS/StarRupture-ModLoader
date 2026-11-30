@@ -109,6 +109,15 @@ namespace ConfigEdit
             return atoi(value) != 0;
         }
 
+        // The table is UTF-8, as the plugins' own reads and writes are.
+        std::string ToUtf8(const wchar_t* text, size_t length)
+        {
+            std::string out(length * 3, '\0');
+            out.resize(WideCharToMultiByte(CP_UTF8, 0, text, static_cast<int>(length),
+                out.data(), static_cast<int>(out.size()), nullptr, nullptr));
+            return out;
+        }
+
         // Parses every section + key=value pair of the plugin's INI, in file
         // order. Reads the disk, so never call it with s_mutex held.
         std::vector<Entry> ReadIni(const char* pluginName)
@@ -135,11 +144,11 @@ namespace ConfigEdit
                     if (!eq) continue;
 
                     Entry entry = {};
-                    snprintf(entry.section, sizeof(entry.section), "%ls", sec);
-                    int keyLen = static_cast<int>(eq - kv);
-                    if (keyLen <= 0 || keyLen >= static_cast<int>(sizeof(entry.key))) continue;
-                    snprintf(entry.key, sizeof(entry.key), "%.*ls", keyLen, kv);
-                    snprintf(entry.value, sizeof(entry.value), "%ls", eq + 1);
+                    const std::string key = ToUtf8(kv, static_cast<size_t>(eq - kv));
+                    if (key.empty() || key.size() >= sizeof(entry.key)) continue;
+                    strncpy_s(entry.section, ToUtf8(sec, wcslen(sec)).c_str(), _TRUNCATE);
+                    strncpy_s(entry.key, key.c_str(), _TRUNCATE);
+                    strncpy_s(entry.value, ToUtf8(eq + 1, wcslen(eq + 1)).c_str(), _TRUNCATE);
 
                     out.push_back(entry);
                 }
@@ -326,10 +335,10 @@ namespace ConfigEdit
         wchar_t iniPath[MAX_PATH];
         if (!GetIniPath(pluginName, iniPath, MAX_PATH)) return;
 
-        wchar_t wsec[64], wkey[64], wval[256];
-        swprintf_s(wsec, L"%S", section);
-        swprintf_s(wkey, L"%S", key);
-        swprintf_s(wval, L"%S", value);
+        wchar_t wsec[64] = {}, wkey[64] = {}, wval[256] = {};
+        MultiByteToWideChar(CP_UTF8, 0, section, -1, wsec, ARRAYSIZE(wsec));
+        MultiByteToWideChar(CP_UTF8, 0, key, -1, wkey, ARRAYSIZE(wkey));
+        MultiByteToWideChar(CP_UTF8, 0, value, -1, wval, ARRAYSIZE(wval));
 
         // Nothing to write if the file already says this.
         static const wchar_t kAbsent[] = L"\x1f<absent>\x1f";
@@ -339,7 +348,7 @@ namespace ConfigEdit
         if (wasOnDisk && wcscmp(onDisk, wval) == 0)
             return;
 
-        WritePrivateProfileStringW(wsec, wkey, wval, iniPath);
+        ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value);
 
         // A Keybind whose value changed: live-rebind any active keybind
         // registrations for this plugin and transfer blocking state.

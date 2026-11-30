@@ -17,7 +17,12 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
+	// Writes one value to the named plugin's INI. The next read of it, and the
+	// Config tab, see the new value. Fires no OnConfigChanged.
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
+	// The pointer is only good while the plugin stays loaded.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);
 
 	// Drops the cached schema pointer for a plugin. MUST be called before that

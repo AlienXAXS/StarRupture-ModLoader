@@ -365,6 +365,50 @@ static void Test_PluginWriteVisibleThroughGet()
     UI::PluginPanelRegistry::UnregisterOnConfigChanged(&g_selfA, OnChangedA);
 }
 
+// What the plugin reads right now, through its own IPluginConfig.
+static std::string PluginRead(const char* section, const char* key)
+{
+    char value[256] = {};
+    g_selfA.config->ReadString(&g_selfA, section, key, value, sizeof(value), "<default>");
+    return value;
+}
+
+// The loader keeps what a plugin reads for up to half a second. A Commit must
+// not leave the old value there.
+static void Test_CommitSeenByNextRead()
+{
+    FreshPluginA();
+    CHECK_STR(PluginRead("Drone", "Speed"), "10.000000");
+
+    ConfigEdit::SetLive(kPluginA, "Drone", "Speed", "20");
+    ConfigEdit::Commit(kPluginA, "Drone", "Speed");
+    CHECK_STR(PluginRead("Drone", "Speed"), "20");
+}
+
+// The table is UTF-8, like the plugin's own reads and writes. The characters
+// here are in every Western code page.
+static void Test_CommitKeepsNonAscii()
+{
+    FreshPluginA();
+    const char* written = "caf\xc3\xa9";
+    CHECK(g_selfA.config->WriteString(&g_selfA, "Drone", "Name", written));
+
+    ConfigEdit::Load(kPluginA); // from the file this time
+    CHECK_STR(Get(kPluginA, "Drone", "Name"), written);
+
+    BackdateFile(kPluginA);
+    const FILETIME before = LastWrite(kPluginA);
+    ConfigEdit::Commit(kPluginA, "Drone", "Name");
+    CHECK(SameTime(LastWrite(kPluginA), before));
+
+    const char* typed = "d\xc3\xa9j\xc3\xa0";
+    ConfigEdit::SetLive(kPluginA, "Drone", "Name", typed);
+    ConfigEdit::Commit(kPluginA, "Drone", "Name");
+    CHECK_STR(PluginRead("Drone", "Name"), typed);
+    ConfigEdit::Load(kPluginA);
+    CHECK_STR(Get(kPluginA, "Drone", "Name"), typed);
+}
+
 // A handler that clamps the value it was just told about, through the
 // IPluginConfig a plugin really has. Commit persists the table, so it is the
 // clamped value that reaches the file, not the one the page tried to set.
@@ -611,6 +655,8 @@ int main()
     RunTest("HandlerMayCallBack",           Test_HandlerMayCallBack);
     RunTest("KeybindRebindOnCommit",        Test_KeybindRebindOnCommit);
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
+    RunTest("CommitSeenByNextRead",         Test_CommitSeenByNextRead);
+    RunTest("CommitKeepsNonAscii",          Test_CommitKeepsNonAscii);
     RunTest("ClampedValueIsPersisted",      Test_ClampedValueIsPersisted);
     RunTest("BlockStateIgnoresCase",        Test_BlockStateIgnoresCase);
     RunTest("ConfigInterfaceNotice", Test_ConfigInterfaceNotice);
