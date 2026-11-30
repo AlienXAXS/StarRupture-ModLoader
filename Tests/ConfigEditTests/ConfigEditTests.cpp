@@ -413,6 +413,29 @@ static void Test_BlockStateIgnoresCase()
         CHECK(!TestDoubles::blockingCalls[0].blocking);
 }
 
+// IPluginConfig's own pair registers on the same list as IPluginUIEvents, so a
+// callback given to both is called once, and either can take it off.
+static void Test_ConfigInterfaceNotice()
+{
+    FreshPluginA();
+    g_callsA.clear();
+    IPluginConfig* config = ModLoaderLogger::GetPluginConfig();
+
+    config->RegisterOnChanged(&g_selfA, OnChangedA);
+    ConfigEdit::SetLive(kPluginA, "Drone", "Speed", "20");
+    CHECK(g_callsA.size() == 1);
+
+    g_callsA.clear();
+    UI::PluginPanelRegistry::RegisterOnConfigChanged(&g_selfA, OnChangedA);
+    ConfigEdit::SetLive(kPluginA, "Drone", "Speed", "21");
+    CHECK(g_callsA.size() == 1);
+    CHECK(!g_callsA.empty() && g_callsA[0] == "Drone.Speed=21");
+
+    config->UnregisterOnChanged(&g_selfA, OnChangedA);
+    ConfigEdit::SetLive(kPluginA, "Drone", "Speed", "22");
+    CHECK(g_callsA.size() == 1);
+}
+
 // When a plugin is unloaded the loader forgets the callbacks it still had
 // registered; the plugin next to it keeps its own.
 static void Test_CallbackPurgedOnUnload()
@@ -590,6 +613,7 @@ int main()
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
     RunTest("ClampedValueIsPersisted",      Test_ClampedValueIsPersisted);
     RunTest("BlockStateIgnoresCase",        Test_BlockStateIgnoresCase);
+    RunTest("ConfigInterfaceNotice", Test_ConfigInterfaceNotice);
     RunTest("CallbackPurgedOnUnload",       Test_CallbackPurgedOnUnload);
     RunTest("UnloadPathsPurgeCallbacks",    Test_UnloadPathsPurgeCallbacks);
     RunTest("ChoicesFromDescription",       Test_ChoicesFromDescription);
