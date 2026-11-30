@@ -232,6 +232,8 @@ namespace SdkGlobals
         Global findFunction { "FindFunctionByName", ScanPatterns::UClass_FindFunctionByName, 0 };
         if (Resolve(findFunction))
             g_findFunctionByName = findFunction.address;
+        else
+            ModLoaderLogger::LogWarn(L"[SdkGlobals] No FindFunctionByName on this build: plugins' Blueprint calls are off");
 #endif
     }
 
