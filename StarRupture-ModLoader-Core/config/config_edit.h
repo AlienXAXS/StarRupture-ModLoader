@@ -56,7 +56,8 @@ namespace ConfigEdit
     {
         char section[64];
         char key[64];
-        char value[256];
+        // 255 bytes of an INI can take three times as many as UTF-8.
+        char value[768];
     };
 
     // <configDir>\<pluginName>.ini

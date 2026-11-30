@@ -17,9 +17,18 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
-	// Writes one value to the named plugin's INI. The next read of it, and the
-	// Config tab, see the new value. Fires no OnConfigChanged.
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+	// Writes one value, given as UTF-8, to the named plugin's INI. The next read
+	// of it, and the Config tab, see the new value. Fires no OnConfigChanged.
+	// Returns false, leaving the file as it was, when the value cannot be stored
+	// so that it reads back as given: it is not UTF-8, it has a line break, it is
+	// too long, or the INI is not UTF-16 and the system code page lacks one of its
+	// characters. As with any INI, a read trims surrounding blanks and one pair of
+	// surrounding quotes.
+	// With keepBytes, a value the code page lacks characters for is stored as its
+	// UTF-8 bytes instead, where the code page can carry them. A read then returns
+	// those bytes decoded in the code page, not the text given.
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value,
+	                          bool keepBytes = false);
 
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
 	// The pointer is only good while the plugin stays loaded.

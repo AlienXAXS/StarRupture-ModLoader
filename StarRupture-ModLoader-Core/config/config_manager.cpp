@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <string>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -130,7 +131,48 @@ namespace ModLoaderLogger
 		return true;
 	}
 
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	// The profile API keeps an ini as UTF-16 only if it already starts with that
+	// byte order mark. Any other ini it reads and writes in the system code page.
+	static bool HasUtf16Bom(const std::string& bytes)
+	{
+		return bytes.size() >= 2 && bytes[0] == '\xFF' && bytes[1] == '\xFE';
+	}
+
+	static std::string ReadFileBytes(const wchar_t* path)
+	{
+		std::ifstream in(path, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+
+	template <int N>
+	static bool Widen(UINT codePage, const char* text, wchar_t (&out)[N])
+	{
+		const DWORD flags = codePage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+		return MultiByteToWideChar(codePage, flags, text, -1, out, N) > 0;
+	}
+
+	// Whether text comes back unchanged from the system code page.
+	static bool FitsCodePage(const wchar_t* text)
+	{
+		char narrow[4096];
+		wchar_t back[1024];
+		return WideCharToMultiByte(CP_ACP, 0, text, -1, narrow, sizeof(narrow), nullptr, nullptr) > 0 &&
+			Widen(CP_ACP, narrow, back) && wcscmp(back, text) == 0;
+	}
+
+	// Widens text so that a write in the system code page stores its bytes as
+	// they are. False if that code page cannot carry them.
+	template <int N>
+	static bool WidenBytes(const char* text, wchar_t (&out)[N])
+	{
+		char back[N];
+		return Widen(CP_ACP, text, out) &&
+			WideCharToMultiByte(CP_ACP, 0, out, -1, back, N, nullptr, nullptr) > 0 &&
+			strcmp(back, text) == 0;
+	}
+
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value,
+	                          bool keepBytes)
 	{
 		if (!g_configInitialized || !pluginName || !section || !key || !value)
 			return false;
@@ -139,13 +181,20 @@ namespace ModLoaderLogger
 		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
 			return false;
 
+		// A line break would end the value and start another line of the ini.
 		wchar_t wSection[256], wKey[256], wValue[1024];
-		MultiByteToWideChar(CP_UTF8, 0, section, -1, wSection, 256);
-		MultiByteToWideChar(CP_UTF8, 0, key, -1, wKey, 256);
-		MultiByteToWideChar(CP_UTF8, 0, value, -1, wValue, 1024);
+		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, wSection) || !Widen(CP_UTF8, key, wKey))
+			return false;
 
 		EnterCriticalSection(&g_configLock);
-		BOOL result = WritePrivateProfileStringW(wSection, wKey, wValue, configPath);
+
+		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
+		bool storable = Widen(CP_UTF8, value, wValue) &&
+			(utf16 || (FitsCodePage(wSection) && FitsCodePage(wKey) && FitsCodePage(wValue)));
+		if (!storable && keepBytes && !utf16)
+			storable = WidenBytes(value, wValue);
+
+		BOOL result = storable && WritePrivateProfileStringW(wSection, wKey, wValue, configPath);
 
 		// Invalidate the cached entry so the next read reflects the write immediately,
 		// without waiting for the 500 ms mtime check to fire.
@@ -281,92 +330,62 @@ namespace ModLoaderLogger
 	{
 		std::unordered_map<std::string, std::string> result;
 
-		FILE* f = nullptr;
-		if (_wfopen_s(&f, configPath, L"rb") != 0 || !f)
-			return result;
-
-		fseek(f, 0, SEEK_END);
-		long size = ftell(f);
-		fseek(f, 0, SEEK_SET);
-		if (size <= 0)
+		// Without a UTF-16 byte order mark the values are kept as the bytes in
+		// the file, whose encoding is not known: decoding and re-encoding them
+		// would change any that are not UTF-8.
+		std::string text = ReadFileBytes(configPath);
+		if (HasUtf16Bom(text))
 		{
-			fclose(f);
-			return result;
+			const std::wstring wide(reinterpret_cast<const wchar_t*>(text.data() + 2),
+			                        (text.size() - 2) / sizeof(wchar_t));
+			const int length = static_cast<int>(wide.size());
+			std::string utf8(wide.size() * 3, '\0');
+			utf8.resize(WideCharToMultiByte(CP_UTF8, 0, wide.data(), length,
+				utf8.data(), static_cast<int>(utf8.size()), nullptr, nullptr));
+			text.swap(utf8);
 		}
 
-		std::string raw(size, '\0');
-		fread(&raw[0], 1, size, f);
-		fclose(f);
-
-		std::wstring wtext;
-		if (raw.size() >= 2 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE)
-		{
-			// UTF-16LE with BOM (legacy WritePrivateProfileStringW-created file)
-			const wchar_t* wdata = reinterpret_cast<const wchar_t*>(raw.data() + 2);
-			size_t wlen = (raw.size() - 2) / sizeof(wchar_t);
-			wtext.assign(wdata, wlen);
-		}
-		else
-		{
-			int needed = MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), static_cast<int>(raw.size()), nullptr, 0);
-			if (needed > 0)
-			{
-				wtext.resize(needed);
-				MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), static_cast<int>(raw.size()), &wtext[0], needed);
-			}
-		}
-
-		std::wstring currentSection;
+		std::string currentSection;
 		size_t pos = 0;
-		while (pos < wtext.size())
+		while (pos < text.size())
 		{
-			size_t eol = wtext.find_first_of(L"\r\n", pos);
-			std::wstring line = (eol == std::wstring::npos) ? wtext.substr(pos) : wtext.substr(pos, eol - pos);
-			pos = (eol == std::wstring::npos) ? wtext.size() : eol + 1;
+			size_t eol = text.find_first_of("\r\n", pos);
+			std::string line = (eol == std::string::npos) ? text.substr(pos) : text.substr(pos, eol - pos);
+			pos = (eol == std::string::npos) ? text.size() : eol + 1;
 
-			size_t start = line.find_first_not_of(L" \t");
-			if (start == std::wstring::npos)
+			size_t start = line.find_first_not_of(" \t");
+			if (start == std::string::npos)
 				continue;
 			line = line.substr(start);
-			if (line.empty() || line[0] == L';' || line[0] == L'#')
+			if (line[0] == ';' || line[0] == '#')
 				continue;
 
-			if (line[0] == L'[')
+			if (line[0] == '[')
 			{
-				size_t close = line.find(L']');
-				if (close != std::wstring::npos)
+				size_t close = line.find(']');
+				if (close != std::string::npos)
 					currentSection = line.substr(1, close - 1);
 				continue;
 			}
 
-			size_t eq = line.find(L'=');
-			if (eq == std::wstring::npos || currentSection.empty())
+			size_t eq = line.find('=');
+			if (eq == std::string::npos || currentSection.empty())
 				continue;
 
-			std::wstring wkey = line.substr(0, eq);
-			std::wstring wvalue = line.substr(eq + 1);
-			while (!wkey.empty() && (wkey.back() == L' ' || wkey.back() == L'\t'))
-				wkey.pop_back();
-			while (!wvalue.empty() && wvalue.back() == L'\r')
-				wvalue.pop_back();
+			std::string name = line.substr(0, eq);
+			while (!name.empty() && (name.back() == ' ' || name.back() == '\t'))
+				name.pop_back();
 
-			char narSec[256] = {}, narKey[256] = {}, narVal[1024] = {};
-			WideCharToMultiByte(CP_UTF8, 0, currentSection.c_str(), -1, narSec, sizeof(narSec), nullptr, nullptr);
-			WideCharToMultiByte(CP_UTF8, 0, wkey.c_str(), -1, narKey, sizeof(narKey), nullptr, nullptr);
-			WideCharToMultiByte(CP_UTF8, 0, wvalue.c_str(), -1, narVal, sizeof(narVal), nullptr, nullptr);
-
-			std::string cacheKey = narSec;
-			cacheKey += '\n';
-			cacheKey += narKey;
-			result[cacheKey] = narVal; // last occurrence wins across duplicate section headers
+			// last occurrence wins across duplicate section headers
+			result[currentSection + '\n' + name] = line.substr(eq + 1);
 		}
 
 		return result;
 	}
 
 	// Write a config file from the schema, with "; description" comment lines above each key.
-	// Uses _wfopen directly so the file is clean UTF-8/ASCII from the start,
-	// avoiding any encoding quirks from WritePrivateProfileStringW.
+	// Uses _wfopen directly: preserved values go back as the bytes ParseIniFileRaw
+	// read, and a file that was UTF-16 stays UTF-16.
 	//
 	// overrides: optional map of "Section\nKey" -> raw value string.
 	//   When a key is present in the map its existing value is written instead of
@@ -399,6 +418,7 @@ namespace ModLoaderLogger
 
 			// Determine the value to write: prefer override, fall back to schema default
 			std::string valueStr;
+			bool preserved = false;
 			if (overrides)
 			{
 				std::string cacheKey = entry.section;
@@ -406,10 +426,13 @@ namespace ModLoaderLogger
 				cacheKey += entry.key;
 				auto it = overrides->find(cacheKey);
 				if (it != overrides->end())
+				{
 					valueStr = it->second;
+					preserved = true;
+				}
 			}
 
-			if (valueStr.empty())
+			if (!preserved)
 			{
 				// Numeric defaults are normalised through a small buffer;
 				// string (and keybind) defaults are copied whole. They used
@@ -480,22 +503,19 @@ namespace ModLoaderLogger
 
 		EnterCriticalSection(&g_configLock);
 
-		// Skip the write if the file already matches the generated content
-		bool needsWrite = true;
-		FILE* existing = nullptr;
-		if (_wfopen_s(&existing, configPath, L"rb") == 0 && existing)
+		const std::string existing = ReadFileBytes(configPath);
+		if (HasUtf16Bom(existing))
 		{
-			fseek(existing, 0, SEEK_END);
-			long fileSize = ftell(existing);
-			fseek(existing, 0, SEEK_SET);
-			if (fileSize == static_cast<long>(content.size()))
-			{
-				std::string existingContent(fileSize, '\0');
-				fread(&existingContent[0], 1, fileSize, existing);
-				needsWrite = (existingContent != content);
-			}
-			fclose(existing);
+			// The schema's text and the values parsed from such a file are UTF-8.
+			const int length = static_cast<int>(content.size());
+			std::wstring wide(MultiByteToWideChar(CP_UTF8, 0, content.data(), length, nullptr, 0), L'\0');
+			MultiByteToWideChar(CP_UTF8, 0, content.data(), length, wide.data(), static_cast<int>(wide.size()));
+			content.assign("\xFF\xFE");
+			content.append(reinterpret_cast<const char*>(wide.data()), wide.size() * sizeof(wchar_t));
 		}
+
+		// Skip the write if the file already matches the generated content
+		const bool needsWrite = existing != content;
 
 		if (needsWrite)
 		{

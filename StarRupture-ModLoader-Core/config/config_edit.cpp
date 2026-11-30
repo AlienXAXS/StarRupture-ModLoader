@@ -335,7 +335,7 @@ namespace ConfigEdit
         wchar_t iniPath[MAX_PATH];
         if (!GetIniPath(pluginName, iniPath, MAX_PATH)) return;
 
-        wchar_t wsec[64] = {}, wkey[64] = {}, wval[256] = {};
+        wchar_t wsec[64] = {}, wkey[64] = {}, wval[1024] = {};
         MultiByteToWideChar(CP_UTF8, 0, section, -1, wsec, ARRAYSIZE(wsec));
         MultiByteToWideChar(CP_UTF8, 0, key, -1, wkey, ARRAYSIZE(wkey));
         MultiByteToWideChar(CP_UTF8, 0, value, -1, wval, ARRAYSIZE(wval));
@@ -348,7 +348,10 @@ namespace ConfigEdit
         if (wasOnDisk && wcscmp(onDisk, wval) == 0)
             return;
 
-        ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value);
+        // keepBytes: what was typed stays in the file even where the code page
+        // cannot hold it as text.
+        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value, true))
+            return;
 
         // A Keybind whose value changed: live-rebind any active keybind
         // registrations for this plugin and transfer blocking state.
@@ -392,14 +395,7 @@ namespace ConfigEdit
         char blockingKey[128];
         BlockingKeyName(key, blockingKey, sizeof(blockingKey));
 
-        wchar_t iniPath[MAX_PATH];
-        if (GetIniPath(pluginName, iniPath, MAX_PATH))
-        {
-            wchar_t wsec[64], wblkKey[128];
-            swprintf_s(wsec, L"%S", section);
-            swprintf_s(wblkKey, L"%S", blockingKey);
-            WritePrivateProfileStringW(wsec, wblkKey, blocking ? L"1" : L"0", iniPath);
-        }
+        ModLoaderLogger::WriteStringForPlugin(pluginName, section, blockingKey, blocking ? "1" : "0");
 
         {
             std::lock_guard<std::mutex> lock(s_mutex);
