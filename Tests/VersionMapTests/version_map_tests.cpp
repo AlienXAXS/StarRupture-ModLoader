@@ -443,6 +443,28 @@ int main()
 			}
 		}
 	}
+	// PluginSdkGlobals::findFunctionByName (v84): the real map finds UClass::FindFunctionByName on every client
+	// build it lists, the member is appended after the v72 ones, and a 0 there is no reason to withhold the others.
+	{
+		for (const uint32_t cl : { 127004u, 128786u, 129402u, 130045u })
+		{
+			bool found = false;
+			for (const Real::VersionMap::Index& index : Real::VersionMap::kFunctions)
+				if (strcmp(index.key, "UClass::FindFunctionByName") == 0)
+					for (uint16_t i = index.first; i < index.first + index.count; ++i)
+					{
+						const Real::VersionMap::FunctionRow& row = Real::VersionMap::kFunctionRows[i];
+						found = found || (row.gameCL == cl && !row.absent && row.pattern);
+					}
+			Check(found, ("real function rows: UClass::FindFunctionByName on CL-" + std::to_string(cl)).c_str());
+		}
+		static_assert(offsetof(PluginSdkGlobals, gworld) == 32 && offsetof(PluginSdkGlobals, findFunctionByName) == 40
+			&& sizeof(PluginSdkGlobals) == 48, "v84 appends one pointer to the v72 globals");
+		const PluginSdkGlobals noLookup{ sizeof(PluginSdkGlobals), 0x1000, 0, 0x2000, 0x3000, 0 };
+		for (const uint32_t cl : { 127004u, 128786u, 129402u, 130045u })
+			Check(VersionMap::SdkGlobalsWithheld(VersionMap::Exe{ cl, 0, 0 }, noLookup.gobjects, noLookup.appendString,
+				noLookup.gworld).empty(), ("globals: handed out on CL-" + std::to_string(cl) + " with no FindFunctionByName").c_str());
+	}
 	// The order for a function: the row for this build, the latest build's row rescanned here, the
 	// request's own pattern, then nothing. Older rows are not read.
 	{
