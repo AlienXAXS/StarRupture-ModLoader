@@ -266,6 +266,7 @@ static void CheckFreeSites()
     const std::map<std::wstring, int> expected = {
         { L"plugin_call_gate.cpp",   1 },   // the free step
         { L"plugin_dll_version.h",   1 },   // mapped to read it: none of its code ran
+        { L"feed_fetch.cpp",         1 },   // the loader's own module, when its thread can't start
         { L"preload_manager.cpp",    7 },   // preload DLLs, whose hooks are never skipped
         { L"imgui_backend.cpp",      1 },   // the loader's own module
         { L"imgui_backend_shim.cpp", 2 },   // the render host DLL
