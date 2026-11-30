@@ -139,6 +139,25 @@ build\tests\config_edit_tests.exe
 
 It prints one line per test and exits 0 when every check passes.
 
+## ConfigAdminTests
+
+A console program like ConfigEditTests, built the way the server build is. It compiles the loader's own
+`config/config_value_check.cpp` and `config/config_edit.cpp`; every setting in it is made up. It
+covers:
+
+- The `[secret]` and `[restart]` tags a description may start with, and the description without them.
+- Which settings count as secret by tag or by key name.
+- For each type, which values fit and how they are stored. A value that does not fit is refused, not
+  adjusted: any control character, a number outside a declared range, a choice not on the list. A range
+  whose maximum is not above its minimum does not limit the value.
+
+```
+msbuild Tests\ConfigAdminTests\ConfigAdminTests.vcxproj /p:Configuration="Client Release" /p:Platform=x64
+build\tests\config_admin_tests.exe
+```
+
+---
+
 ## PanelUnloadTests
 
 A console program like ConfigEditTests. It compiles the loader's own `UI/plugin_panel_registry.cpp`
