@@ -83,6 +83,60 @@ namespace ModLoaderLogger
 		return true;
 	}
 
+	static std::string CacheKey(const char* section, const char* key)
+	{
+		std::string cacheKey;
+		cacheKey.reserve(strlen(section) + 1 + strlen(key));
+		cacheKey += section;
+		cacheKey += '\n';
+		cacheKey += key;
+		return cacheKey;
+	}
+
+	// The profile read behind both reads below. Must be called with g_configLock
+	// held.
+	static void ReadIniValue(const wchar_t* configPath, const char* section, const char* key,
+	                         const char* defaultValue, wchar_t (&wValue)[1024])
+	{
+		wchar_t wSection[256], wKey[256];
+		MultiByteToWideChar(CP_UTF8, 0, section, -1, wSection, 256);
+		MultiByteToWideChar(CP_UTF8, 0, key, -1, wKey, 256);
+
+		wchar_t wDefault[1024] = L"";
+		if (defaultValue)
+			MultiByteToWideChar(CP_UTF8, 0, defaultValue, -1, wDefault, 1024);
+
+		GetPrivateProfileStringW(wSection, wKey, wDefault, wValue, 1024, configPath);
+	}
+
+	bool PeekStringForPlugin(const char* pluginName, const char* section, const char* key, const char* defaultValue,
+	                         std::string& out)
+	{
+		if (!g_configInitialized || !pluginName || !section || !key)
+			return false;
+
+		wchar_t configPath[MAX_PATH];
+		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
+			return false;
+
+		EnterCriticalSection(&g_configLock);
+
+		PluginFileCache& fc = g_fileCache[configPath];
+		if (const std::string* cached = CacheLookup(fc, configPath, CacheKey(section, key)))
+			out = *cached;
+		else
+		{
+			wchar_t wValue[1024];
+			ReadIniValue(configPath, section, key, defaultValue, wValue);
+			char value[1024 * 3] = {};
+			WideCharToMultiByte(CP_UTF8, 0, wValue, -1, value, sizeof(value), nullptr, nullptr);
+			out = value;
+		}
+
+		LeaveCriticalSection(&g_configLock);
+		return true;
+	}
+
 	// Implementation functions
 	static bool ConfigReadString(const IPluginSelf* self, const char* section, const char* key, char* outValue,
 	                             int maxLen, const char* defaultValue)
@@ -94,12 +148,7 @@ namespace ModLoaderLogger
 		if (!GetPluginConfigPath(self->name, configPath, MAX_PATH))
 			return false;
 
-		// Build "Section\nKey" cache key
-		std::string cacheKey;
-		cacheKey.reserve(strlen(section) + 1 + strlen(key));
-		cacheKey += section;
-		cacheKey += '\n';
-		cacheKey += key;
+		const std::string cacheKey = CacheKey(section, key);
 
 		EnterCriticalSection(&g_configLock);
 
@@ -112,16 +161,8 @@ namespace ModLoaderLogger
 		}
 
 		// Cache miss — read from INI, populate cache
-		wchar_t wSection[256], wKey[256];
-		MultiByteToWideChar(CP_UTF8, 0, section, -1, wSection, 256);
-		MultiByteToWideChar(CP_UTF8, 0, key, -1, wKey, 256);
-
-		wchar_t wDefault[1024] = L"";
-		if (defaultValue)
-			MultiByteToWideChar(CP_UTF8, 0, defaultValue, -1, wDefault, 1024);
-
 		wchar_t wValue[1024];
-		GetPrivateProfileStringW(wSection, wKey, wDefault, wValue, 1024, configPath);
+		ReadIniValue(configPath, section, key, defaultValue, wValue);
 
 		WideCharToMultiByte(CP_UTF8, 0, wValue, -1, outValue, maxLen, nullptr, nullptr);
 
@@ -171,6 +212,55 @@ namespace ModLoaderLogger
 			strcmp(back, text) == 0;
 	}
 
+	// Reading a UTF-16 ini, the profile API hands back nothing for some values
+	// with either of these two, which Unicode leaves unassigned.
+	static bool FitsUtf16Ini(const wchar_t* text)
+	{
+		return !wcschr(text, L'\x0A00') && !wcschr(text, L'\x0A0D');
+	}
+
+	struct IniText
+	{
+		wchar_t section[256];
+		wchar_t key[256];
+		wchar_t value[1024];
+	};
+
+	// Fills out with what to write, or returns false if the INI at configPath
+	// cannot hold it. See WriteStringForPlugin for keepBytes. Must be called
+	// with g_configLock held.
+	static bool PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
+	                           bool keepBytes, IniText& out)
+	{
+		// A line break would end the value and start another line of the ini.
+		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
+			return false;
+
+		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
+		bool storable = Widen(CP_UTF8, value, out.value) &&
+			(utf16 ? FitsUtf16Ini(out.value)
+			       : FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value));
+		if (!storable && keepBytes && !utf16)
+			storable = WidenBytes(value, out.value);
+		return storable;
+	}
+
+	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	{
+		if (!g_configInitialized || !pluginName || !section || !key || !value)
+			return false;
+
+		wchar_t configPath[MAX_PATH];
+		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
+			return false;
+
+		IniText text;
+		EnterCriticalSection(&g_configLock);
+		const bool storable = PrepareIniText(configPath, section, key, value, false, text);
+		LeaveCriticalSection(&g_configLock);
+		return storable;
+	}
+
 	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value,
 	                          bool keepBytes)
 	{
@@ -181,33 +271,19 @@ namespace ModLoaderLogger
 		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
 			return false;
 
-		// A line break would end the value and start another line of the ini.
-		wchar_t wSection[256], wKey[256], wValue[1024];
-		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, wSection) || !Widen(CP_UTF8, key, wKey))
-			return false;
-
+		IniText text;
 		EnterCriticalSection(&g_configLock);
 
-		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
-		bool storable = Widen(CP_UTF8, value, wValue) &&
-			(utf16 || (FitsCodePage(wSection) && FitsCodePage(wKey) && FitsCodePage(wValue)));
-		if (!storable && keepBytes && !utf16)
-			storable = WidenBytes(value, wValue);
-
-		BOOL result = storable && WritePrivateProfileStringW(wSection, wKey, wValue, configPath);
+		BOOL result = PrepareIniText(configPath, section, key, value, keepBytes, text) &&
+			WritePrivateProfileStringW(text.section, text.key, text.value, configPath);
 
 		// Invalidate the cached entry so the next read reflects the write immediately,
 		// without waiting for the 500 ms mtime check to fire.
 		if (result)
 		{
-			std::string cacheKey;
-			cacheKey.reserve(strlen(section) + 1 + strlen(key));
-			cacheKey += section;
-			cacheKey += '\n';
-			cacheKey += key;
 			auto it = g_fileCache.find(configPath);
 			if (it != g_fileCache.end())
-				it->second.entries.erase(cacheKey);
+				it->second.entries.erase(CacheKey(section, key));
 		}
 
 		LeaveCriticalSection(&g_configLock);

@@ -32,7 +32,7 @@ namespace ConfigValueCheck
     //   Float     a finite number, stored with six decimals, short enough for
     //             ReadFloat to read back
     //   Choice    one of the entry's choices, stored with its spelling
-    //   String    shorter than 1024 bytes
+    //   String    shorter than ConfigEdit::kValueBytes
     // Integer and Float are held to rangeMin..rangeMax only when
     // rangeMax > rangeMin. Keybind and Hidden entries take no value here.
     bool CheckSettingValue(const ConfigEntry& entry, const char* value, std::string& outCanonical);

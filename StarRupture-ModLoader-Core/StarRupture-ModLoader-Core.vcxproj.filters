@@ -378,6 +378,9 @@
     <ClInclude Include="config\config_notify.h">
       <Filter>Source Files\config</Filter>
     </ClInclude>
+    <ClInclude Include="config\config_admin.h">
+      <Filter>Source Files\config</Filter>
+    </ClInclude>
     <ClInclude Include="config\config_value_check.h">
       <Filter>Source Files\config</Filter>
     </ClInclude>
@@ -891,6 +894,9 @@
       <Filter>Source Files\config</Filter>
     </ClCompile>
     <ClCompile Include="config\config_notify.cpp">
+      <Filter>Source Files\config</Filter>
+    </ClCompile>
+    <ClCompile Include="config\config_admin.cpp">
       <Filter>Source Files\config</Filter>
     </ClCompile>
     <ClCompile Include="config\config_value_check.cpp">

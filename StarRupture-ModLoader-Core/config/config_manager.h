@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <string>
 #include "plugins/plugin_interface.h"  // Use the global interface definition
 
 namespace ModLoaderLogger
@@ -29,6 +30,16 @@ namespace ModLoaderLogger
 	// those bytes decoded in the code page, not the text given.
 	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value,
 	                          bool keepBytes = false);
+
+	// True if WriteStringForPlugin, without keepBytes, would find the INI able
+	// to hold this text. Writes nothing.
+	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+
+	// Gives what the named plugin's own ReadString would, with a buffer large
+	// enough for the whole value and defaultValue as its default. Unlike a
+	// plugin's read, it adds nothing to the value cache.
+	bool PeekStringForPlugin(const char* pluginName, const char* section, const char* key, const char* defaultValue,
+	                         std::string& out);
 
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
 	// The pointer is only good while the plugin stays loaded.

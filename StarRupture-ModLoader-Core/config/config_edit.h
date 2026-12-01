@@ -1,12 +1,18 @@
 #pragma once
 
 #include "plugins/plugin_interface.h"
+#include <cstddef>
 #include <string>
 #include <vector>
 
 // Schema helpers the config writer uses too, so built for the server as well.
 namespace ConfigEdit
 {
+    // The room, with its NUL, for one value in the Config tab's table: a longer
+    // one is not shown whole. 255 bytes of an INI can take three times as many
+    // as UTF-8.
+    constexpr size_t kValueBytes = 768;
+
     // A Choice entry's choices: the '|'-separated parts of its description
     // after the first, which is the description itself. Each is trimmed, and
     // empty parts are skipped. Empty for an entry of any other type.
@@ -56,8 +62,7 @@ namespace ConfigEdit
     {
         char section[64];
         char key[64];
-        // 255 bytes of an INI can take three times as many as UTF-8.
-        char value[768];
+        char value[kValueBytes];
     };
 
     // <configDir>\<pluginName>.ini

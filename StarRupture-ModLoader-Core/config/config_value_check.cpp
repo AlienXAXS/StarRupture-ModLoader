@@ -147,7 +147,7 @@ namespace ConfigValueCheck
             return false;
 
         case ConfigValueType::String:
-            if (strlen(value) >= 1024)
+            if (strlen(value) >= ConfigEdit::kValueBytes)
                 return false;
             outCanonical = value;
             return true;

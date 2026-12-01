@@ -4585,6 +4585,72 @@ static_assert(offsetof(IPluginRegistry, GetDeclaredFeatures) == 1 * sizeof(void*
 static_assert(offsetof(IPluginRegistry, GetFeatureCatalog)   == 2 * sizeof(void*), "v80 layout");
 static_assert(sizeof(IPluginRegistry)                        == 3 * sizeof(void*), "v80 layout");
 
+// IPluginConfigAdmin lists, reads and changes the settings that running plugins
+// declare in their config schema, and nothing else: no undeclared key and no
+// file named by the caller. Call all three on the game thread, from Tick, never
+// from a render callback.
+//
+// ListSettings and GetSetting use GetDeclaredFeatures' text convention: they
+// return the full length without the terminating NUL, write the text
+// NUL-terminated and cut to size, and with a null buf and a size of 0 only
+// measure. A negative return is one of the codes below.
+//
+// ListSettings rows are UTF-8, fields separated by a tab, rows by a line feed.
+// A setting row is one line, wrapped here:
+//
+//     format<TAB>1
+//     kind<TAB>config-settings
+//     plugin<TAB><name><TAB><version>                         one per running plugin
+//     setting<TAB><plugin><TAB><section><TAB><key><TAB><type><TAB><flags><TAB>
+//         <min><TAB><max><TAB><default><TAB><value><TAB><choices><TAB><description>
+//
+// <type> is string, integer, float, boolean, keybind or choice. <flags> is "-"
+// or a comma list of secret, restart (a change takes effect after a restart),
+// readonly (it cannot be set here) and hasvalue (a secret that is not empty). A
+// secret's <value> is empty. <min> and <max> are "-" when there is no range.
+// <choices> are joined with '|', "-" for any other type. <description> is the
+// text before the first '|', without its leading [secret] and [restart] tags. In
+// every text field a backslash, tab, CR and LF are written \\, \t, \r and \n:
+// split on real tabs and line feeds first, then unescape each field. Plugins are
+// sorted by name without regard to case, settings kept in schema order, and
+// Hidden entries are left out.
+//
+// A setting is secret if it is tagged [secret], if its key contains
+// "password", "apikey", "secret" or "token", or if it is a String whose key
+// ends in "key", all without regard to case.
+//
+// GetSetting gives one value, unescaped, as the owner's ReadString would.
+//
+// SetSetting returns 0 when it changed the value, 1 when it already was that
+// value (numbers compared by value, anything else as text), or a code below.
+// The owner hears of a change through its change callbacks. A value is refused
+// rather than adjusted: one outside its type or range, one with a control
+// character, a String of 768 bytes or more, one with a space at either end or
+// inside a pair of surrounding quotes, and one the plugin's ini cannot hold.
+// With PLUGIN_CONFIG_SET_CHECK_ONLY it answers as a real set would, writes
+// nothing and tells nobody (a failing write only shows on a real set). caller
+// is the calling plugin's own self.
+#define PLUGIN_CONFIG_SET_CHECK_ONLY 0x1u
+
+#define PLUGIN_CONFIG_ADMIN_NOT_READY    (-1)  // before the plugins have started
+#define PLUGIN_CONFIG_ADMIN_NO_PLUGIN    (-2)  // no running plugin of that name with a schema
+#define PLUGIN_CONFIG_ADMIN_NO_SETTING   (-3)  // not in its schema
+#define PLUGIN_CONFIG_ADMIN_BAD_VALUE    (-4)
+#define PLUGIN_CONFIG_ADMIN_REFUSED      (-5)  // Get of a secret; Set of a keybind or hidden entry; unknown flags
+#define PLUGIN_CONFIG_ADMIN_WRITE_FAILED (-6)
+#define PLUGIN_CONFIG_ADMIN_WRONG_THREAD (-7)
+#define PLUGIN_CONFIG_ADMIN_BUSY         (-8)  // SetSetting from inside a change callback
+
+struct IPluginConfigAdmin
+{
+	int (*ListSettings)(char* buf, size_t size);
+	int (*GetSetting)(const char* plugin, const char* section, const char* key, char* out, size_t size);
+	int (*SetSetting)(const IPluginSelf* caller, const char* plugin, const char* section,
+	                  const char* key, const char* value, unsigned flags);
+};
+
+static_assert(sizeof(IPluginConfigAdmin) == 3 * sizeof(void*), "layout");
+
 struct IPluginHooks
 {
 	IPluginSpawnerHooks*   Spawner;        // v14

@@ -433,6 +433,7 @@
     <ClInclude Include="config\config_manager.h" />
     <ClInclude Include="config\config_edit.h" />
     <ClInclude Include="config\config_notify.h" />
+    <ClInclude Include="config\config_admin.h" />
     <ClInclude Include="config\config_value_check.h" />
     <ClInclude Include="hooks\game\actor_begin_play\actor_begin_play.h" />
     <ClInclude Include="hooks\game\crafting_finished\crafting_finished.h" />
@@ -630,6 +631,7 @@
     <ClCompile Include="config\config_manager.cpp" />
     <ClCompile Include="config\config_edit.cpp" />
     <ClCompile Include="config\config_notify.cpp" />
+    <ClCompile Include="config\config_admin.cpp" />
     <ClCompile Include="config\config_value_check.cpp" />
     <ClCompile Include="core\globals.cpp" />
     <ClCompile Include="core\startup_utils.cpp" />

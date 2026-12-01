@@ -23,6 +23,7 @@ namespace ConfigNotify
 		};
 
 		std::mutex s_mutex;
+		thread_local int t_firing = 0;
 		std::vector<CallbackEntry> s_callbacks;
 
 		// Call with s_mutex held.
@@ -55,6 +56,11 @@ namespace ConfigNotify
 		std::erase_if(s_callbacks, [&](const CallbackEntry& e) { return e.self == self; });
 	}
 
+	bool Firing()
+	{
+		return t_firing > 0;
+	}
+
 	void Fire(const char* pluginName, const char* section, const char* key, const char* newValue)
 	{
 		// Resolve the owning plugin to its stable self pointer once, then filter
@@ -77,7 +83,9 @@ namespace ConfigNotify
 				if (!Registered(changedSelf, cb))
 					continue;
 			}
+			++t_firing;   // Invoke returns even when the callback faults
 			PluginGuard::Invoke(cb, "config-changed callback", section, key, newValue);
+			--t_firing;
 		}
 	}
 }
