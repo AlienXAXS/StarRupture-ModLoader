@@ -127,8 +127,8 @@ namespace ConfigEdit
                    _stricmp(e.section.c_str(), section) == 0 && _stricmp(e.key.c_str(), key) == 0;
         }
 
-        // Drops the Block toggle's error, and the key's too unless
-        // toggleOnly. Call with s_mutex held.
+        // Drops a setting's errors: the key's and its Block toggle's, or only
+        // the toggle's with toggleOnly. Call with s_mutex held.
         void ClearSaveErrorLocked(const char* pluginName, const char* section, const char* key,
                                   bool toggleOnly = false)
         {
@@ -428,8 +428,10 @@ namespace ConfigEdit
         CopyValue(stored, sizeof(stored), value);
         {
             std::lock_guard<std::mutex> lock(s_mutex);
-            if (Store(s_tables[pluginName], section, key, stored))
-                ClearSaveErrorLocked(pluginName, section, key);
+            Store(s_tables[pluginName], section, key, stored);
+            // Also when the table already says this: after a failed save that is
+            // the file's value again, and picking it leaves nothing unsaved.
+            ClearSaveErrorLocked(pluginName, section, key);
         }
 
         // Outside the lock: a handler is allowed to call back in.
@@ -442,11 +444,12 @@ namespace ConfigEdit
         EnsureLoaded(pluginName);
 
         char value[sizeof(Entry::value)];
-        if (!Get(pluginName, section, key, value, sizeof(value)))
-            return;
-
         wchar_t iniPath[MAX_PATH];
-        if (!GetIniPath(pluginName, iniPath, MAX_PATH)) return;
+        if (!Get(pluginName, section, key, value, sizeof(value)) || !GetIniPath(pluginName, iniPath, MAX_PATH))
+        {
+            NoteSaveError(pluginName, section, key, false, ModLoaderLogger::IniWrite::Failed);
+            return;
+        }
 
         wchar_t wsec[64] = {}, wkey[64] = {};
         MultiByteToWideChar(CP_UTF8, 0, section, -1, wsec, ARRAYSIZE(wsec));
@@ -472,12 +475,14 @@ namespace ConfigEdit
             ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value);
         if (written != ModLoaderLogger::IniWrite::Written)
         {
-            NoteSaveError(pluginName, section, key, false, written);
-
             // No key binding moves. While the INI cannot be read either, what it
             // holds is not known, so nothing more is shown or passed on.
             if (ReadStored(pluginName, section, key, stored))
                 PassOnStored(pluginName, section, key, stored.c_str());
+
+            // Noted last: a handler that writes back the value it is passed
+            // must not end the line.
+            NoteSaveError(pluginName, section, key, false, written);
             return;
         }
 
@@ -603,14 +608,16 @@ namespace ConfigEdit
 
     void NoteWritten(const char* pluginName, const char* section, const char* key, const char* value)
     {
-        if (!pluginName) return;
+        if (!pluginName || !section || !key) return;
 
         // A plugin nobody has opened has no table to keep current; Load reads
         // the INI, which already has this value.
         std::lock_guard<std::mutex> lock(s_mutex);
         auto it = s_tables.find(pluginName);
-        if (it != s_tables.end() && Store(it->second, section, key, value))
-            ClearSaveErrorLocked(pluginName, section, key);
+        if (it != s_tables.end())
+            Store(it->second, section, key, value);
+        // The file has the key as the plugin wants it, changed or not.
+        ClearSaveErrorLocked(pluginName, section, key);
     }
 }
 

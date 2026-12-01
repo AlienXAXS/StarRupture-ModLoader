@@ -1310,9 +1310,9 @@ static void Test_SaveErrorForRefusedText()
     CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
     CHECK(ConfigEdit::SaveErrorText(name, "text", "PLAIN") != nullptr);
 
-    // A handler that writes the restored value back changes nothing.
+    // A plugin write of the value the file already holds ends the line.
     plugin.self.config->WriteString(&plugin.self, "Text", "Plain", "old");
-    CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
+    CHECK_STR(SaveError(plugin, "Plain"), "");
 
     // Changed by the player, before any save.
     ConfigEdit::SetLive(name, "Text", "Plain", "next");
@@ -1449,6 +1449,122 @@ static void Test_SaveErrorGoesWithThePlugin()
     SetFileAttributesW(IniPath(plugin.name.c_str()).c_str(), FILE_ATTRIBUTE_NORMAL);
     SetFileAttributesW(IniPath(other.name.c_str()).c_str(), FILE_ATTRIBUTE_NORMAL);
     ModLoaderLogger::ForgetPluginSchema(other.name.c_str());
+    TearDownBound(plugin);
+}
+
+// A player who then picks the value the file already holds has nothing unsaved.
+// A save with no change before it, as when a slider is let go, keeps the line.
+static void Test_SaveErrorEndsOnTheStoredValue()
+{
+    const TextPlugin plugin("ConfigEditText_errback");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    const std::wstring path = IniPath(name);
+    CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+
+    PressEnter(plugin, "Plain", "typed");
+    PressEnter(plugin, "Key", "F6");
+    CHECK_STR(TableValue(plugin, "Key"), "F5");
+    ConfigEdit::Commit(name, "Text", "Plain");
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+    CHECK_STR(SaveError(plugin, "Key"), kWriteFailed);
+
+    ConfigEdit::SetLive(name, "Text", "Key", "F5");
+    CHECK_STR(SaveError(plugin, "Key"), "");
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK_STR(SaveError(plugin, "Key"), "");
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+    PressEnter(plugin, "Plain", "old");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    TearDownBound(plugin);
+}
+
+static const IPluginSelf* g_echoSelf = nullptr;
+
+static void OnChangedWriteBack(const char* section, const char* key, const char* value)
+{
+    g_echoSelf->config->WriteString(g_echoSelf, section, key, value);
+}
+
+// A handler that writes back whatever it is passed, the restored value too, does
+// not end the line for the save that failed.
+static void Test_SaveErrorOutlastsAHandlerWritingBack()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_errecho");
+    SetUpBound(plugin);
+    g_echoSelf = &plugin.self;
+    UI::PluginPanelRegistry::RegisterOnConfigChanged(&plugin.self, OnChangedWriteBack);
+
+    PressEnter(plugin, "Plain", "\xe4\xb8\xad");
+    CHECK_STR(TableValue(plugin, "Plain"), "old");
+    CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
+
+    UI::PluginPanelRegistry::UnregisterOnConfigChanged(&plugin.self, OnChangedWriteBack);
+    TearDownBound(plugin);
+}
+
+// A plugin write ends the line of the key it wrote, also when the table already
+// held that text, and of no other key.
+static void Test_PluginWriteEndsItsOwnSaveError()
+{
+    const TextPlugin plugin("ConfigEditText_errplugin");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    HANDLE held = CreateFileW(IniPath(name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    PressEnter(plugin, "Plain", "typed");
+    CloseHandle(held);
+    CHECK_STR(TableValue(plugin, "Plain"), "typed");
+
+    CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Other", "its own"));
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+
+    CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", "typed"));
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    TearDownBound(plugin);
+}
+
+// Refused text is refused as such when there is no ini file yet.
+static void Test_SaveErrorForRefusedTextWithoutIni()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_errnofile");
+    SetUpBound(plugin);
+    const std::wstring path = IniPath(plugin.name.c_str());
+    CHECK(DeleteFileW(path.c_str()));
+
+    PressEnter(plugin, "Plain", "\xe4\xb8\xad");
+    CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
+    CHECK(GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES);
+
+    TearDownBound(plugin);
+}
+
+// A save that finds no entry to write, here for a key too long for the table,
+// says nothing was written.
+static void Test_SaveErrorWithNothingToSaveFrom()
+{
+    const TextPlugin plugin("ConfigEditText_errnoentry");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    const std::string bytes = plugin.Bytes();
+    const std::string longKey(70, 'k');
+
+    ConfigEdit::SetLive(name, "Text", longKey.c_str(), "typed");
+    ConfigEdit::Commit(name, "Text", longKey.c_str());
+    CHECK_STR(SaveError(plugin, longKey.c_str()), kWriteFailed);
+    CHECK(plugin.Bytes() == bytes);
+
     TearDownBound(plugin);
 }
 
@@ -1812,6 +1928,11 @@ int main()
     RunTest("SaveErrorForReadOnlyIni",      Test_SaveErrorForReadOnlyIni);
     RunTest("SaveErrorForLockedIni",        Test_SaveErrorForLockedIni);
     RunTest("SaveErrorGoesWithThePlugin",   Test_SaveErrorGoesWithThePlugin);
+    RunTest("SaveErrorEndsOnTheStoredValue", Test_SaveErrorEndsOnTheStoredValue);
+    RunTest("SaveErrorOutlastsAHandlerWritingBack", Test_SaveErrorOutlastsAHandlerWritingBack);
+    RunTest("PluginWriteEndsItsOwnSaveError", Test_PluginWriteEndsItsOwnSaveError);
+    RunTest("SaveErrorForRefusedTextWithoutIni", Test_SaveErrorForRefusedTextWithoutIni);
+    RunTest("SaveErrorWithNothingToSaveFrom", Test_SaveErrorWithNothingToSaveFrom);
     RunTest("SaveTakesWhatThePluginReads",  Test_SaveTakesWhatThePluginReads);
     RunTest("ConfigTabCutsAtWholeCharacters", Test_ConfigTabCutsAtWholeCharacters);
     RunTest("TabAndPluginAgree",            Test_TabAndPluginAgree);
