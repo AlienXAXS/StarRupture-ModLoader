@@ -908,12 +908,14 @@ and 21 game starts, each start a process of its own, so a restart is a real one.
   still loaded, and then the DLL is freed without the plugin starting. Nothing is dropped by plugin name alone
   there: the refused plugin never had the hooks such entries come through, so any under its name are another
   plugin's. A plugin leaves the list of loaded plugins just before its DLL is freed: here neither the unloaded
-  nor the refused plugin stays listed, since both DLLs are freed. The hook report is a stand-in that refuses
-  when told to.
+  nor the refused plugin stays listed, since both DLLs are freed. A reload asked for from another thread while
+  the refused DLL is being freed is refused at once, because the plugin is still being unloaded. The hook
+  report is a stand-in that refuses when told to.
 - A second DLL with a running plugin's name, found by LOAD NEW, is refused and freed. It does not stay listed,
   and the running plugin keeps its schema.
-- A refused DLL that cannot be freed yet, because a plugin call has not returned, stays loaded and stays
-  listed, both for a second DLL with a running plugin's name and for one the hook scan refuses.
+- A refused DLL that cannot be freed yet, because a plugin call has not returned, stays loaded. A second DLL
+  with a running plugin's name is not listed, since it was never given its identity, and the running plugin
+  keeps its schema. One the hook scan refuses had been given it, so it stays listed.
 - A plugin that crashes in `PluginSetHostInfo` on its first start was never given the hooks, so nothing is
   dropped by plugin name alone for it, then or when it is later freed by a reload. A plugin that was given
   them on its first start and crashes there on its second still has those entries dropped.
@@ -931,7 +933,7 @@ build\tests\plugin_manage_tests.exe
 ```
 
 It prints one line per failed check and a total, and exits 0 when every check passes. The last run was
-`781 checks, 0 failed`, on an account that may not create a file link, so the linked-file case was skipped.
+`783 checks, 0 failed`, on an account that may not create a file link, so the linked-file case was skipped.
 
 ## ImageShrinkTests
 
