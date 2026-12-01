@@ -367,6 +367,10 @@ namespace PluginManager
 		// written with g_pluginLock held.
 		bool isUnloading = false;
 
+		// Set with isUnloading while a refused DLL is freed. Nothing was
+		// running, so the plugin list does not show an unload.
+		bool freeingRefused = false;
+
 		// Shut down, but still mapped because a call was running when it was to
 		// be freed. UNLOAD frees it, and so does RELOAD unless the plugin has
 		// been disabled or uninstalled, or may not be loaded now.
@@ -485,7 +489,9 @@ namespace PluginManager
 	static void FreeRefusedRecord(LoadedPlugin& rec, HMODULE module, const IPluginSelf* listed, const std::wstring& path)
 	{
 		rec.isUnloading = true;
+		rec.freeingRefused = true;
 		FreeRefused(module, listed, path, true);
+		rec.freeingRefused = false;
 		rec.isUnloading = false;
 	}
 
@@ -1641,8 +1647,9 @@ namespace PluginManager
 				strncpy_s(out[i].name,    p.cachedName.c_str(),    _TRUNCATE);
 				strncpy_s(out[i].version, p.cachedVersion.c_str(), _TRUNCATE);
 				strncpy_s(out[i].author,  p.cachedAuthor.c_str(),  _TRUNCATE);
-				out[i].isLoaded              = p.isInitialized || p.isUnloading;
-				out[i].awaitingFree          = p.awaitingFree && !p.isUnloading;
+				const bool unloading = p.isUnloading && !p.freeingRefused;
+				out[i].isLoaded              = p.isInitialized || unloading;
+				out[i].awaitingFree          = p.awaitingFree && !unloading;
 				out[i].isOutOfDate           = p.isOutOfDate;
 				out[i].needsModLoaderUpdate  = p.needsModLoaderUpdate;
 				out[i].declaredInterface     = p.interfaceVersion;
@@ -1671,9 +1678,9 @@ namespace PluginManager
 				// A plugin in the middle of its PluginShutdown has no buttons:
 				// the row says what is happening instead. Both blocks say it, as
 				// reloadBlock also covers RELOAD of a loaded plugin.
-				const std::string unloadWhy = p.isUnloading ? std::string(kUnloadingNow)
+				const std::string unloadWhy = unloading ? std::string(kUnloadingNow)
 					: p.isInitialized ? ReloadPolicy::UnloadRefusal(p.reload.unload, busy, world) : std::string();
-				const std::string reloadWhy = p.isUnloading ? std::string(kUnloadingNow)
+				const std::string reloadWhy = unloading ? std::string(kUnloadingNow)
 					: ManagedLoadRefusal(p) ? std::string(ManagedLoadRefusal(p))
 					: ReloadPolicy::ReloadRefusal(p.reload, busy, p.isInitialized, world);
 				strncpy_s(out[i].unloadBlock, unloadWhy.c_str(), _TRUNCATE);

@@ -785,6 +785,28 @@ namespace
 	std::atomic<bool> g_midFreeReturned{ false };
 	bool g_midFreeReturnedDuringFree = false;
 	std::string g_midFreeWhy;
+	PluginStatus g_midFreeRow{};
+
+	// The plugin list's row for a file, as it is during a free step.
+	void KeepRowDuringFree(const char* file)
+	{
+		g_midFreeRow = {};
+		PluginStatus rows[16]{};
+		const int count = GetAllPluginStatuses(rows, 16);
+		for (int i = 0; i < count && i < 16; ++i)
+			if (std::string(rows[i].fileName) == file)
+				g_midFreeRow = rows[i];
+	}
+
+	void ExpectRowNotLoaded(const char* file, const std::string& when)
+	{
+		const PluginStatus& row = g_midFreeRow;
+		Expect(std::string(row.fileName) == file && !row.isLoaded && !row.awaitingFree &&
+			std::string(row.unloadBlock).find("being unloaded") == std::string::npos &&
+			std::string(row.reloadBlock).find("being unloaded") == std::string::npos,
+			when + ": the list does not show the refused DLL as loaded during the free, got loaded " +
+			std::to_string(row.isLoaded) + ", '" + row.unloadBlock + "'");
+	}
 
 	// For a free step: makes call on another thread. A call that got to the
 	// plugin would wait for this free, so the wait for it here is bounded.
@@ -805,6 +827,7 @@ namespace
 	void StartAllDuringFree(HMODULE module)
 	{
 		PluginCallGate::SetFreeStep(nullptr);
+		KeepRowDuringFree("A~new.dll");
 		CallDuringFree([] { InitAllLoadedPlugins(); });
 		// A start still waiting goes on to run the DLL's code, so it stays mapped.
 		if (g_midFreeReturnedDuringFree)
@@ -832,6 +855,7 @@ namespace
 		if (g_midFreeCall.joinable())
 			g_midFreeCall.join();
 		Expect(g_midFreeReturnedDuringFree, "duplicate refusal: a start of all plugins during the free does not wait for it");
+		ExpectRowNotLoaded("A~new.dll", "duplicate refusal");
 		Expect(Count("attach A") == 2 && Count("detach A") == 1, "duplicate refusal: the second A is loaded, refused and freed");
 		Expect(Count("init A") == 1, "duplicate refusal: the second A is not started during the free, got " +
 			std::to_string(Count("init A")) + " starts");
@@ -875,6 +899,7 @@ namespace
 	void ReloadDuringFree(HMODULE module)
 	{
 		PluginCallGate::SetFreeStep(nullptr);   // once: a reload that got through frees too
+		KeepRowDuringFree("B.dll");
 		CallDuringFree([] { ReloadPlugin(IndexOf("B"), &g_midFreeWhy); });
 		FreeLibrary(module);
 	}
@@ -895,6 +920,7 @@ namespace
 			g_midFreeCall.join();
 		Expect(g_midFreeReturnedDuringFree && g_midFreeWhy.find("being unloaded") != std::string::npos,
 			"refused scan: a reload asked for during the free is refused at once: " + g_midFreeWhy);
+		ExpectRowNotLoaded("B.dll", "refused scan");
 		Expect(Count("attach B") == 2 && Count("init B") == 1, "refused scan: B is loaded again but not started");
 		Expect(Count("detach B") == 2, "refused scan: and its DLL is freed");
 		Expect(ListedAs("B") == 0, "refused scan: a refused plugin is not left listed");
