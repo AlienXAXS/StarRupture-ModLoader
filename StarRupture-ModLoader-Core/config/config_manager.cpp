@@ -1036,7 +1036,9 @@ namespace ModLoaderLogger
 	void ShutdownConfigManager()
 	{
 		g_configInitialized = false;
+		EnterCriticalSection(&g_schemaLock);
 		g_listed.clear();
+		LeaveCriticalSection(&g_schemaLock);
 		DeleteCriticalSection(&g_schemaLock);
 		DeleteCriticalSection(&g_configLock);
 	}
