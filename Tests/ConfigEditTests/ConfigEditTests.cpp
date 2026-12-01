@@ -1974,6 +1974,27 @@ static void Test_UnloadPathsPurgeCallbacks()
     CHECK(refusedFree != std::string::npos);
     CHECK(refusedDrop < refusedEntry);
     CHECK(refusedEntry < refusedFree);
+    // The helper holds the mark across the free.
+    const std::string freeRecord = FunctionBody(src, "static void FreeRefusedRecord(");
+    const size_t marked   = freeRecord.find("rec.isUnloading = true;");
+    const size_t freeing  = freeRecord.find("FreeRefused(module, listed, path, true);");
+    const size_t unmarked = freeRecord.find("rec.isUnloading = false;");
+    CHECK(marked != std::string::npos);
+    CHECK(freeing != std::string::npos);
+    CHECK(unmarked != std::string::npos);
+    CHECK(marked < freeing);
+    CHECK(freeing < unmarked);
+
+    // The DLL is listed before it is first handed self: by the load-hooks
+    // phase, or by PluginInit.
+    const size_t listed    = init.find("ModLoaderLogger::PluginDllLoaded(&plugin.self, plugin.hModule);");
+    const size_t loadHooks = init.find("RunLoadHooksPhase(plugin)");
+    const size_t started   = init.find("CallInitSEH(plugin.init, &plugin.self)");
+    CHECK(listed != std::string::npos);
+    CHECK(loadHooks != std::string::npos);
+    CHECK(started != std::string::npos);
+    CHECK(listed < loadHooks);
+    CHECK(listed < started);
     const size_t hooksNoted = init.find("plugin.hadHooks       = true;");
     CHECK(hooksNoted != std::string::npos);
     CHECK(refusedAt < hooksNoted);
