@@ -55,6 +55,8 @@ namespace
 		const ConfigSchema* schema;
 	};
 	std::vector<Declared> g_schemas;
+	bool g_refuseScans = false;
+	std::vector<std::string> g_callbackDrops;
 
 	bool IsFor(const Declared& declared, const IPluginSelf* self, HMODULE module)
 	{
@@ -73,6 +75,16 @@ void DeclareSchema(const char* plugin, const ConfigSchema* schema, HMODULE modul
 }
 
 namespace ConfigAdmin { void SetSource(Source* source) { g_settingsSource = source; } }
+
+void RefuseHookScans()
+{
+	g_refuseScans = true;
+}
+
+std::vector<std::string> TakeCallbackDrops()
+{
+	return std::exchange(g_callbackDrops, {});
+}
 
 const void* RegisteredCutQuery()
 {
@@ -191,7 +203,7 @@ namespace VersionMap
 namespace PluginHookReport
 {
 	void BeginSession(const IPluginSelf*, const char*, const char*, bool, bool) {}
-	void EndSession(const IPluginSelf*, bool* refusedOut) { if (refusedOut) *refusedOut = false; }
+	void EndSession(const IPluginSelf*, bool* refusedOut) { if (refusedOut) *refusedOut = g_refuseScans; }
 	void RecordSessionCrash(const IPluginSelf*, const char*) {}
 	void ForgetFeatures(const IPluginSelf*) {}
 	std::vector<FeatureInfo> Features() { return {}; }
@@ -240,4 +252,11 @@ namespace ModIndex
 }
 
 #include "config/config_notify.h"
-namespace ConfigNotify { void Forget(const IPluginSelf*) {} }
+namespace ConfigNotify
+{
+	void Forget(const IPluginSelf* self)
+	{
+		if (GetModuleHandleA((std::string(self->name) + ".dll").c_str()))
+			g_callbackDrops.push_back(self->name);
+	}
+}

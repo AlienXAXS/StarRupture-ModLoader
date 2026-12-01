@@ -1952,6 +1952,31 @@ static void Test_UnloadPathsPurgeCallbacks()
     const size_t dropped = forget.find("ConfigNotify::Forget(&p.self);");
     CHECK(dropped != std::string::npos);
     CHECK(dropped < forget.find("#ifdef MODLOADER_CLIENT_BUILD"));   // on every build
+    // ...and the schema, by the plugin and its DLL.
+    const size_t schema = forget.find("ModLoaderLogger::ForgetPluginSchema(&p.self, p.hModule);");
+    CHECK(schema != std::string::npos);
+    CHECK(schema < forget.find("#ifdef MODLOADER_CLIENT_BUILD"));
+
+    // A plugin refused at the hook scan had the config interface: everything is
+    // dropped while the record still has the module, before the DLL is freed.
+    const std::string init = FunctionBody(src, "static bool InitPluginRecord(LoadedPlugin& plugin)");
+    const size_t refusedAt = init.find("if (!resolved)");
+    CHECK(refusedAt != std::string::npos);
+    const std::string refused = refusedAt == std::string::npos
+        ? "" : init.substr(refusedAt, init.find("return false;", refusedAt) - refusedAt);
+    const size_t refusedDrop   = refused.find("ForgetRegistrations(plugin);");
+    const size_t refusedEntry  = refused.find("ForgetEntryPoints(plugin);");
+    const size_t refusedFree   = refused.find("FreeRefused(");
+    CHECK(refusedDrop != std::string::npos);
+    CHECK(refusedFree != std::string::npos);
+    CHECK(refusedDrop < refusedEntry);
+    CHECK(refusedEntry < refusedFree);
+    CHECK(init.find("ForgetPluginSchema(") == std::string::npos);   // one drop, in ForgetRegistrations
+
+    // The schema lookups made for one plugin ask by the plugin and its DLL.
+    CHECK(init.find("UI::ModLoaderWindow::LoadBlockingStateForPlugin(&plugin.self, plugin.hModule);")
+        != std::string::npos);
+    CHECK(src.find("ModLoaderLogger::GetPluginSchema(&p->self, p->hModule)") != std::string::npos);
 }
 
 // A schema is the plugin's own memory, here one page of it. Freeing the

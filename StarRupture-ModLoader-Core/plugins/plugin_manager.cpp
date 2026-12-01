@@ -1168,12 +1168,13 @@ namespace PluginManager
 		const int interfaceVersion = plugin.info ? plugin.info->interfaceVersion : 0;
 		if (!resolved)
 		{
-			// Refused. Free the DLL so nothing of it is left mapped -- it never
-			// got as far as registering anything, and leaving a half-committed
-			// plugin resident is how a stale detour outlives its module.
+			// Refused. Free the DLL so nothing of it is left mapped: leaving a
+			// half-committed plugin resident is how a stale detour outlives its
+			// module.
 			plugin.hookScanFailed = true;
-			// It had the config interface, so it may have registered a schema.
-			ModLoaderLogger::ForgetPluginSchema(&plugin.self, plugin.hModule);
+			// It had the config interface, so it may have registered a schema
+			// and OnConfigChanged callbacks.
+			ForgetRegistrations(plugin);
 			// Forgotten first: the lock is released while the DLL is freed.
 			const HMODULE refused = plugin.hModule;
 			ForgetEntryPoints(plugin);

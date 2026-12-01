@@ -765,6 +765,20 @@ namespace
 		Expect(left == "Second ", "same name: unloading one leaves the other's schema, got " + left);
 	}
 
+	void RefusedScan()
+	{
+		std::string why;
+		Expect(UnloadPlugin(IndexOf("B"), &why) && Count("detach B") == 1, "refused scan: B unloads: " + why);
+		TakeCallbackDrops();
+		RefuseHookScans();
+		ReloadPlugin(IndexOf("B"), &why);
+		Expect(Count("attach B") == 2 && Count("init B") == 1, "refused scan: B is loaded again but not started");
+		Expect(Count("detach B") == 2, "refused scan: and its DLL is freed");
+		const std::vector<std::string> drops = TakeCallbackDrops();
+		Expect(drops == std::vector<std::string>{ "B" },
+			"refused scan: its config callbacks are dropped once, before the free, got " + std::to_string(drops.size()));
+	}
+
 	struct Step { const char* name; void (*run)(); };
 	const Step kSteps[] = {
 		{ "disable", Disabling }, { "still-disabled", StillDisabled }, { "uninstall", Uninstalling },
@@ -775,7 +789,7 @@ namespace
 		{ "copied-back", CopiedBack }, { "duplicate-name", RestoreBesideACopy }, { "vortex", VortexDeployed },
 		{ "install", Installing },
 		{ "busy-call", BusyCall }, { "settings-rows", SettingsRows },
-		{ "same-name-settings", SameNameSettings },
+		{ "same-name-settings", SameNameSettings }, { "refused-scan", RefusedScan },
 	};
 
 	struct Game
@@ -864,7 +878,7 @@ void RunManagerTests(const std::wstring& root, int& checks, int& failures)
 		{ { L"A", L"B" }, { L"vortex" } },
 		{ { L"A", L"B", L"StuckC" }, { L"install" } },
 		{ { L"A", L"StuckC" }, { L"busy-call" } },
-		{ { L"A", L"B", L"StuckC" }, { L"settings-rows" } },
+		{ { L"A", L"B", L"StuckC" }, { L"settings-rows", L"refused-scan" } },
 		{ { L"A", L"A~new" }, { L"same-name-settings" } },
 	};
 

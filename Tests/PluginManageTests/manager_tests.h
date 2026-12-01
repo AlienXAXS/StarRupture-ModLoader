@@ -20,6 +20,13 @@ ConfigAdmin::Source* RegisteredSettingsSource();
 // plugin manager drops it. With a module, only the plugin in that DLL gets it.
 void DeclareSchema(const char* plugin, const ConfigSchema* schema, HMODULE module = nullptr);
 
+// Makes the stand-in hook report refuse every scan from here on.
+void RefuseHookScans();
+
+// The plugins whose OnConfigChanged callbacks the manager dropped while a DLL
+// of that name was still mapped, one entry per drop. Clears the list.
+std::vector<std::string> TakeCallbackDrops();
+
 // Copies the test and its plugin into a folder under root and runs the manager
 // steps there, one process per game start. Adds every start's checks to the
 // totals; a start that fails or reports no checks adds at least one failure.

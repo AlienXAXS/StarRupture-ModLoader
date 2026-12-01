@@ -56,6 +56,9 @@ extern "C" __declspec(dllexport) PluginInfo* GetPluginInfo()
 	return &g_info;
 }
 
+// Resolves nothing. The stand-in hook report decides whether the scan passes.
+extern "C" __declspec(dllexport) void OnPluginLoadHooks(IPluginSelf*, IPluginHookScanner*) {}
+
 extern "C" __declspec(dllexport) bool PluginInit(IPluginSelf*)
 {
 	Note("init");
