@@ -73,21 +73,23 @@ namespace ModLoaderLogger
 	// The schema is the plugin's own memory, and the lookup does not keep its DLL
 	// loaded: the caller does, from before this call until its last read of the
 	// schema. The Config tab does it with the PluginCallGate::Scope that
-	// ModLoaderWindow::Render holds. LoadBlockingStateForPlugin does it by
-	// running, on whichever thread is loading the plugin, under the plugin
-	// manager's lock, which another thread needs to start unloading it. The plugin
-	// manager's RunningSettings::Running, reached on the game thread from a
-	// plugin's own call, holds that same lock from before this call until it has
-	// copied the last string, looks up running plugins only, and hands out those
-	// copies. Any other caller takes a scope of its own.
+	// ModLoaderWindow::Render holds. Any other caller takes a scope of its own.
 	//
 	// Two loaded plugins can report the same name. This gives the newest schema
 	// registered under it, whichever of them that is, so only a caller holding a
-	// scope may read it. The others ask for one plugin's own, below.
+	// scope may read it.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);
 
 	// The schema registered by this plugin, never one of another plugin with the
 	// same name. self is the loader's own for the plugin, module its DLL.
+	//
+	// The caller keeps the DLL loaded as above. LoadBlockingStateForPlugin does it
+	// by running, on whichever thread is loading the plugin, under the plugin
+	// manager's lock, which another thread needs to start unloading it. The plugin
+	// manager's RunningSettings::Running, reached on the game thread from a
+	// plugin's own call, holds that same lock from before this call until it has
+	// copied the last string, looks up running plugins only, and hands out those
+	// copies.
 	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE module);
 
 	// Drops the cached schema pointers for a plugin, and any that lie in its DLL.
