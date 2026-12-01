@@ -24,13 +24,13 @@ namespace ConfigValueCheck
     bool IsSecretSetting(const ConfigEntry& entry);
 
     // True if value fits the entry. outCanonical is then the text to store,
-    // spelled as the loader's own writers spell it. A value that does not fit
-    // is refused as it is, never adjusted, and outCanonical is left alone.
+    // which reads back as the same value. A value that does not fit is refused
+    // as it is, never adjusted, and outCanonical is left alone.
     //   any type  no control character (byte below 0x20, or 0x7F)
     //   Boolean   true/yes/1 or false/no/0, stored 1 or 0
     //   Integer   a whole number in the range of int
-    //   Float     a finite number, stored with six decimals, short enough for
-    //             ReadFloat to read back
+    //   Float     a number that is finite as a float, under 32 characters so
+    //             ReadFloat reads all of it, stored as written
     //   Choice    one of the entry's choices, stored with its spelling
     //   String    shorter than ConfigEdit::kValueBytes
     // Integer and Float are held to rangeMin..rangeMax only when

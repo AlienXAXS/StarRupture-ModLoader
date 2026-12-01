@@ -7,7 +7,6 @@
 #include <cerrno>
 #include <climits>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -124,16 +123,15 @@ namespace ConfigValueCheck
 
         case ConfigValueType::Float:
         {
+            // Stored as written, since respelling a number can change it. It
+            // is judged as ReadFloat reads it: through 32 bytes, as a double
+            // narrowed to float.
             char* end = nullptr;
-            const float number = std::strtof(value, &end);
-            if (end == value || *end != '\0' || !std::isfinite(number) || !InRange(entry, number))
+            const float number = static_cast<float>(std::strtod(value, &end));
+            if (end == value || *end != '\0' || strlen(value) >= 32 || !std::isfinite(number) ||
+                !InRange(entry, number))
                 return false;
-            // ReadFloat and WriteFloat go through 32 bytes.
-            char text[32];
-            const int length = snprintf(text, sizeof(text), "%.6f", number);
-            if (length < 0 || length >= static_cast<int>(sizeof(text)))
-                return false;
-            outCanonical = text;
+            outCanonical = value;
             return true;
         }
 

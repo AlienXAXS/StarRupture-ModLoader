@@ -162,20 +162,17 @@ static void Test_Integer()
 static void Test_Float()
 {
     const ConfigEntry free = Entry(ConfigValueType::Float);
-    CHECK(Stored(free, "1.5") == "1.500000");
-    CHECK(Stored(free, "-1") == "-1.000000");
-    CHECK(Stored(free, "2e3") == "2000.000000");
-    CHECK(Stored(free, "123456") == "123456.000000");
-    for (const char* value : { "", "abc", "1.5x", "1,5", "1.5 ", "inf", "-inf", "nan", "1e39",
-                               "1e30" })
+    for (const char* value : { "1.5", "-1", "2e3", "123456", "1e30" })
+        CHECK(Stored(free, value) == value);
+    for (const char* value : { "", "abc", "1.5x", "1,5", "1.5 ", "inf", "-inf", "nan", "1e39" })
         CHECK(Stored(free, value) == "<refused>");
 
     const ConfigEntry ranged = Entry(ConfigValueType::Float, "A number", 0.0f, 100.0f);
-    CHECK(Stored(ranged, "0") == "0.000000");
-    CHECK(Stored(ranged, "100") == "100.000000");
+    CHECK(Stored(ranged, "0") == "0");
+    CHECK(Stored(ranged, "100") == "100");
     CHECK(Stored(ranged, "-0.5") == "<refused>");
     CHECK(Stored(ranged, "100.5") == "<refused>");
-    CHECK(Stored(Entry(ConfigValueType::Float, "A number", 0.0f, 0.0f), "-250") == "-250.000000");
+    CHECK(Stored(Entry(ConfigValueType::Float, "A number", 0.0f, 0.0f), "-250") == "-250");
 }
 
 static void Test_ChoiceAndString()
@@ -572,7 +569,7 @@ static void Test_Set()
     CHECK(Set("SetOne", "Sec", "Bool", "No") == 0);
     CHECK(Set("SetOne", "Sec", "Choice", "SLOW") == 0);
     CHECK(Set("SetOne", "Sec", "Float", "2") == 0);
-    CHECK((g_heard == std::vector<std::string>{ "Sec.Bool=0", "Sec.Choice=Slow", "Sec.Float=2.000000" }));
+    CHECK((g_heard == std::vector<std::string>{ "Sec.Bool=0", "Sec.Choice=Slow", "Sec.Float=2" }));
     CHECK(Got("SetOne", "Sec", "Bool") == "0");
 
     // A secret can be set but not read, and no value reaches the log.
@@ -668,6 +665,68 @@ static void Test_SetRefused()
     ConfigNotify::Forget(owner);
 }
 
+// A number set here is stored so that the owner's own read gives the number
+// the caller wrote, inside the declared range.
+static void Test_SetNumbersReadBack()
+{
+    g_source.plugins = { { "Numbers", "1.0", {
+        S("Sec", "Free", ConfigValueType::Float, "0"),
+        S("Sec", "Small", ConfigValueType::Float, "1", "A number", 0.0000001f, 1.0f),
+        S("Sec", "Int", ConfigValueType::Integer, "0"),
+        S("Sec", "Bool", ConfigValueType::Boolean, "0") } } };
+    NewIni("Numbers", "[Sec]\r\nFree=5\r\nSmall=1\r\nInt=5\r\nBool=0\r\n");
+    const IPluginSelf* owner = SelfFor("Numbers");
+    const auto readFloat = [owner](const char* key) { return owner->config->ReadFloat(owner, "Sec", key, -12345.0f); };
+
+    // The last is 31 characters, the most ReadFloat has room for.
+    for (const char* value : { "0.0000001", "0.1234567", "-2.5e-9", "1e30", "-3.4028235e38", "+.5", "16777217",
+                               "0.00000000000000000000000000001" })
+    {
+        CHECK(Set("Numbers", "Sec", "Free", value, PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+        CHECK(Set("Numbers", "Sec", "Free", value) == 0);
+        CHECK(Got("Numbers", "Sec", "Free") == value);
+        CHECK(readFloat("Free") == static_cast<float>(atof(value)));
+        CHECK(Set("Numbers", "Sec", "Free", value, PLUGIN_CONFIG_SET_CHECK_ONLY) == 1);
+        CHECK(Set("Numbers", "Sec", "Free", value) == 1);
+    }
+
+    CHECK(Set("Numbers", "Sec", "Small", "0.0000001") == 0);
+    CHECK(readFloat("Small") == 0.0000001f);
+
+    // Two numbers that six decimals would make the same are not.
+    CHECK(Set("Numbers", "Sec", "Free", "0.100000") == 0);
+    CHECK(Set("Numbers", "Sec", "Free", "0.1000001", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("Numbers", "Sec", "Free", "0.1000001") == 0);
+    CHECK(readFloat("Free") == 0.1000001f);
+
+    REFUSED("Numbers", "Sec", "Small", "0.00000009", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Numbers", "Sec", "Small", "1.000001", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    // The last is 32 characters, one more than ReadFloat has room for.
+    for (const char* value : { "nan", "NaN", "-nan", "nan(1)", "inf", "-inf", "infinity", "1e39", "-1e39",
+                               "0.000000000000000000000000000001" })
+        REFUSED("Numbers", "Sec", "Free", value, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    for (const char* value : { "nan", "inf", "-inf", "1e3", "2147483648", "-2147483649" })
+        REFUSED("Numbers", "Sec", "Int", value, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    for (const char* value : { "+007", "-0", "2147483647", "-2147483648", "-15" })
+    {
+        const int expected = static_cast<int>(strtoll(value, nullptr, 10));
+        CHECK(Set("Numbers", "Sec", "Int", value) >= 0);
+        CHECK(owner->config->ReadInt(owner, "Sec", "Int", -12345) == expected);
+        CHECK(Set("Numbers", "Sec", "Int", value) == 1);
+    }
+
+    // Every accepted spelling of a yes or no reads back as the same one.
+    for (const char* value : { "true", "TRUE", "yes", "Yes", "1", "false", "False", "no", "NO", "0" })
+    {
+        const bool yes = strchr("tTyY1", value[0]) != nullptr;
+        CHECK(Set("Numbers", "Sec", "Bool", yes ? "0" : "1") >= 0);
+        CHECK(Set("Numbers", "Sec", "Bool", value) == 0);
+        CHECK(owner->config->ReadBool(owner, "Sec", "Bool", !yes) == yes);
+        CHECK(Set("Numbers", "Sec", "Bool", value) == 1);
+    }
+}
+
 static void Test_SetUtf16Ini()
 {
     g_source.plugins = { { "Wide", "1.0", { S("Sec", "Name", ConfigValueType::String, "") } } };
@@ -757,6 +816,7 @@ int main()
     RunTest("ReadsLeaveTheCacheAlone", Test_ReadsLeaveTheCacheAlone);
     RunTest("Set", Test_Set);
     RunTest("SetRefused", Test_SetRefused);
+    RunTest("SetNumbersReadBack", Test_SetNumbersReadBack);
     RunTest("SetUtf16Ini", Test_SetUtf16Ini);
     RunTest("WriteFailed", Test_WriteFailed);
     RunTest("Busy", Test_Busy);
