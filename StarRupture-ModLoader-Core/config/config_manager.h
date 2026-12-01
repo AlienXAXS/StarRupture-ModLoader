@@ -20,11 +20,12 @@ namespace ModLoaderLogger
 
 	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. False,
 	// with nothing written, also when its INI cannot hold the text: a UTF-16 INI
-	// holds almost any character, any other only those of the system code page.
+	// takes any character as long as the whole file still reads as UTF-16, any
+	// other only those of the system code page.
 	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// True if WriteStringForPlugin would find the INI able to hold this text.
-	// Writes nothing.
+	// Leaves the INI alone.
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// What the named plugin's own ReadString would give for the file as it is

@@ -750,7 +750,7 @@ static void Test_WriteReportsWhatItCannotStore()
         CHECK(Contains(plugin.Bytes(), "Plain=caf\xe9 \x80\r\n"));
     }
 
-    // A UTF-16 ini holds any character.
+    // A UTF-16 ini holds characters no code page has.
     const TextPlugin wide("ConfigEditText_wide");
     wide.Put(Utf16File(L"[Text]\r\nPlain=old\r\n"));
     CHECK_STR(wide.Read("Plain"), "old");
@@ -767,6 +767,74 @@ static std::string Shown(const TextPlugin& plugin, const char* key)
     char value[sizeof(ConfigEdit::Entry::value)] = {};
     ConfigEdit::Get(plugin.name.c_str(), "Text", key, value, sizeof(value));
     return value;
+}
+
+// A UTF-16 ini is only read as one while IsTextUnicode accepts the whole file,
+// so a write that would end that is refused.
+static void Test_Utf16IniStaysReadable()
+{
+    const std::wstring file = L"[Text]\r\nPlain=old\r\nUtf8=keep\r\n";
+
+    // U+0A01, "ab" U+0A00, U+0A0D, U+FFFF.
+    const struct { const char* utf8; const wchar_t* wide; } damaging[] = {
+        { "\xe0\xa8\x81", L"\x0A01" },
+        { "ab\xe0\xa8\x80", L"ab\x0A00" },
+        { "\xe0\xa8\x8d", L"\x0A0D" },
+        { "ab\xe0\xa8\x8d" "cd", L"ab\x0A0D" L"cd" },
+        { "\xef\xbf\xbf", L"\xFFFF" },
+    };
+    int number = 0;
+    for (const auto& value : damaging)
+    {
+        const TextPlugin plugin(("ConfigEditText_unread" + std::to_string(number++)).c_str());
+        // Registered with no ini yet; the short one replaces what that made.
+        plugin.Register();
+        plugin.Put(Utf16File(file));
+        const std::wstring path = IniPath(plugin.name.c_str());
+
+        // What the profile API does to the file when nothing stops it.
+        CHECK(WritePrivateProfileStringW(L"Text", L"Plain", value.wide, path.c_str()));
+        wchar_t other[32] = {};
+        GetPrivateProfileStringW(L"Text", L"Utf8", L"<lost>", other, ARRAYSIZE(other), path.c_str());
+        CHECK(wcscmp(other, L"<lost>") == 0);
+
+        plugin.Put(Utf16File(file));
+        const std::string bytes = plugin.Bytes();
+        CHECK(!plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value.utf8));
+        CHECK(plugin.Bytes() == bytes);
+        CHECK_STR(plugin.Read("Utf8"), "keep");
+
+        plugin.Save("Plain", value.utf8);
+        CHECK(plugin.Bytes() == bytes);
+        CHECK_STR(Shown(plugin, "Plain"), "old");
+        CHECK_STR(plugin.Read("Plain"), "old");
+        CHECK(GetFileAttributesW((path + L".check").c_str()) == INVALID_FILE_ATTRIBUTES);
+    }
+
+    // U+4E0A, U+0A00 inside or ahead of other text, U+0D00, U+2000.
+    for (const char* value : { "\xe4\xb8\x8a", "ab\xe0\xa8\x80" "cd", "\xe0\xa8\x80" "ab",
+                               "\xe0\xb4\x80", "\xe2\x80\x80" })
+    {
+        const TextPlugin plugin(("ConfigEditText_readable" + std::to_string(number++)).c_str());
+        plugin.Put(Utf16File(file));
+        CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value));
+        plugin.Register();
+        CHECK_STR(plugin.Read("Plain"), value);
+        CHECK_STR(plugin.Read("Utf8"), "keep");
+    }
+
+    // The file as a whole is judged: with enough plain text ahead of it, a
+    // value refused above is stored.
+    std::wstring longFile = L"[Text]\r\n";
+    for (int i = 0; i < 40; ++i)
+        longFile += L"K" + std::to_wstring(i) + L"=0123456789\r\n";
+    longFile += file.substr(8);
+    const TextPlugin plugin("ConfigEditText_long16");
+    plugin.Put(Utf16File(longFile));
+    CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", "\xe0\xa8\x81"));
+    plugin.Register();
+    CHECK_STR(plugin.Read("Plain"), "\xe0\xa8\x81");
+    CHECK_STR(plugin.Read("Utf8"), "keep");
 }
 
 // In a UTF-16 ini the Config tab shows the text and a save keeps all of it.
@@ -1264,6 +1332,7 @@ int main()
     RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
     RunTest("ReformatBlankValues",          Test_ReformatBlankValues);
     RunTest("WriteReportsWhatItCannotStore", Test_WriteReportsWhatItCannotStore);
+    RunTest("Utf16IniStaysReadable", Test_Utf16IniStaysReadable);
     RunTest("ConfigTabKeepsUtf16Text",      Test_ConfigTabKeepsUtf16Text);
     RunTest("ConfigTabSaveKeepsBytes",      Test_ConfigTabSaveKeepsBytes);
     RunTest("TextStoredAsUtf8Bytes",        Test_TextStoredAsUtf8Bytes);

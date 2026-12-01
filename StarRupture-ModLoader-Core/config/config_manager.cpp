@@ -156,11 +156,14 @@ namespace ModLoaderLogger
 			Widen(CP_ACP, narrow, back) && wcscmp(back, text) == 0;
 	}
 
-	// Reading a UTF-16 ini, the profile API hands back nothing for some values
-	// with either of these two, which Unicode leaves unassigned.
-	static bool FitsUtf16Ini(const wchar_t* text)
+	// The byte order mark is not enough: the profile API takes an ini as UTF-16
+	// only while IsTextUnicode also accepts the file. Otherwise it reads it in
+	// the system code page, where every key looks missing, and appends the next
+	// write as code page text.
+	static bool ReadsAsUtf16(const std::string& bytes)
 	{
-		return !wcspbrk(text, L"\x0A00\x0A0D");
+		return HasUtf16Bom(bytes) &&
+			IsTextUnicode(bytes.data(), static_cast<int>(bytes.size()), nullptr);
 	}
 
 	struct IniText
@@ -169,6 +172,20 @@ namespace ModLoaderLogger
 		wchar_t key[256];
 		wchar_t value[1024];
 	};
+
+	// IsTextUnicode judges the file's content as a whole, so no list of
+	// characters says which writes it will reject: the same value can be fine in
+	// one ini and not in another. The write is tried on a copy instead.
+	static bool StaysUtf16(const wchar_t* configPath, const std::string& bytes, const IniText& text)
+	{
+		const std::wstring trial = std::wstring(configPath) + L".check";
+		std::ofstream(trial, std::ios::binary) << bytes;
+		const bool stays = ReadFileBytes(trial.c_str()) == bytes &&
+			WritePrivateProfileStringW(text.section, text.key, text.value, trial.c_str()) &&
+			ReadsAsUtf16(ReadFileBytes(trial.c_str()));
+		DeleteFileW(trial.c_str());
+		return stays;
+	}
 
 	// Fills out with what to write, or returns false if the INI at configPath
 	// cannot hold it. Must be called with g_configLock held.
@@ -179,10 +196,13 @@ namespace ModLoaderLogger
 		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
 			return false;
 
-		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
-		return Widen(CP_UTF8, value, out.value) &&
-			(utf16 ? FitsUtf16Ini(out.value)
-			       : FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value));
+		if (!Widen(CP_UTF8, value, out.value))
+			return false;
+
+		const std::string bytes = ReadFileBytes(configPath);
+		if (ReadsAsUtf16(bytes))
+			return StaysUtf16(configPath, bytes, out);
+		return FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
 	}
 
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
