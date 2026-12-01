@@ -1,6 +1,6 @@
-Safer auto-updates: only from expected places, and never to an older version
-Safer RELOAD and UNLOAD: a plugin is not freed while it is running
-Browse tab: turn plugins off, uninstall them, and restore them
+Browse tab: find, install and update mods in game, turn them off, uninstall or restore them
+Safer updates: only from GitHub or the mod's own site, never to an older version
+RELOAD and UNLOAD wait for a mod to finish first
+Fixes: launch options no longer show in the logs, mod web pages work again, a newer loader is named when a mod needs one
+Vortex users get a tip on keeping an update
 Plugin authors: plugins can now check each other, the server's address and the plugin catalog
-Vortex users: the mod loader can now remind you how to keep an update
-Plugin authors: the SDK's main branch now changes only with a mod loader release
