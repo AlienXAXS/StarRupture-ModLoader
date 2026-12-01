@@ -19,18 +19,28 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
+	enum class IniWrite
+	{
+		Written,
+		CannotHold, // the text cannot be stored
+		Failed      // the file could not be written
+	};
+
 	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. The
 	// next read of the value, and the Config tab, see it. Fires no
-	// OnConfigChanged. False, leaving the file as it was, when the write fails or
-	// the value cannot be stored: it is not UTF-8, it has a line break, it is too
-	// long, or the INI cannot hold the text. A UTF-16 INI refuses the few values
-	// that can stop it being read as UTF-16, any other INI takes only the
-	// characters of the system code page. As with any INI, a read trims
-	// surrounding blanks and one pair of surrounding quotes.
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+	// OnConfigChanged. The file is left as it was unless it returns Written.
+	// CannotHold: the text is not UTF-8, the value has a line break, the text is
+	// too long, or the INI cannot hold it. In a UTF-16 INI a value, key or section
+	// name is refused if it could stop the file being read as UTF-16. That rule
+	// was measured on small files: hand-built mixes of byte-swapped control
+	// characters can get through, and it does not cover the startup rewrite. Any
+	// other INI takes only the characters of the system code page. As with any
+	// INI, a read trims surrounding blanks and one pair of surrounding quotes.
+	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// True if WriteStringForPlugin would find the INI able to hold this text.
-	// Writes nothing.
+	// False too when the file cannot be opened and the text is outside the system
+	// code page. Writes nothing.
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// Fills a buffer of maxLen > 0 bytes, always terminated, as a plugin's

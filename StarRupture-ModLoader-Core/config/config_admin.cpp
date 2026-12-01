@@ -300,8 +300,8 @@ namespace ConfigAdmin
 			if (flags & PLUGIN_CONFIG_SET_CHECK_ONLY)
 				return 0;
 
-			if (!ModLoaderLogger::WriteStringForPlugin(owner.c_str(), setting.section.c_str(),
-					setting.key.c_str(), stored.c_str()))
+			if (ModLoaderLogger::WriteStringForPlugin(owner.c_str(), setting.section.c_str(),
+					setting.key.c_str(), stored.c_str()) != ModLoaderLogger::IniWrite::Written)
 				return PLUGIN_CONFIG_ADMIN_WRITE_FAILED;
 
 			ModLoaderLogger::LogInfo(L"[ConfigAdmin] %s changed %s %s.%s", Wide(who).c_str(),

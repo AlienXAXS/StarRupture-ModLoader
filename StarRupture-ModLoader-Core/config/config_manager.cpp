@@ -229,9 +229,13 @@ namespace ModLoaderLogger
 		return bytes.size() >= 2 && bytes[0] == '\xFF' && bytes[1] == '\xFE';
 	}
 
-	static std::string ReadFileBytes(const wchar_t* path)
+	// shutOut is set when the file is there but could not be opened.
+	static std::string ReadFileBytes(const wchar_t* path, bool* shutOut = nullptr)
 	{
+		errno = 0;
 		std::ifstream in(path, std::ios::binary);
+		if (shutOut)
+			*shutOut = !in && errno != ENOENT;
 		return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 	}
 
@@ -268,38 +272,55 @@ namespace ModLoaderLogger
 		wchar_t value[1024];
 	};
 
-	// Values that can leave a UTF-16 ini no longer taken as one: any with U+0A0D,
-	// U+FFFE or U+FFFF, and any whose last character, spaces and tabs aside, is
-	// in U+0A00 to U+0AFF. These did that to a short ini when every BMP character
-	// was tried alone, first, in the middle and last in a value. IsTextUnicode
-	// judges the whole file, so the rule also refuses some values that a longer
-	// ini would keep, and it says nothing about values that mix several unusual
-	// characters.
-	static bool FitsUtf16Ini(const wchar_t* value)
+	// Whether text can leave a UTF-16 ini no longer taken as one: it has U+0A0D,
+	// U+FFFE or U+FFFF, or a unit in U+0A00 to U+0AFF directly before one whose
+	// low byte is 0x0D. next is what counts as following the last unit.
+	static bool CanEndUtf16(const wchar_t* text, wchar_t next)
 	{
-		if (wcspbrk(value, L"\x0A0D\xFFFE\xFFFF"))
-			return false;
-		size_t length = wcslen(value);
-		while (length > 0 && (value[length - 1] == L' ' || value[length - 1] == L'\t'))
-			--length;
-		return length == 0 || (value[length - 1] & 0xFF00) != 0x0A00;
+		if (wcspbrk(text, L"\x0A0D\xFFFE\xFFFF"))
+			return true;
+		for (; *text; ++text)
+		{
+			const wchar_t after = text[1] ? text[1] : next;
+			if ((*text & 0xFF00) == 0x0A00 && (after & 0x00FF) == 0x0D)
+				return true;
+		}
+		return false;
 	}
 
-	// Fills out with what to write, or returns false if the INI at configPath
-	// cannot hold it. Must be called with g_configLock held.
-	static bool PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
-	                           IniText& out)
+	// The rule for what a UTF-16 ini takes, from trying writes to small files
+	// with the profile API. IsTextUnicode judges the whole file, so it also
+	// refuses some text that a longer ini would keep. It is not exact: hand-built
+	// mixes of byte-swapped control characters can get through. It does not cover
+	// the rewrite InitializeFromSchema makes at startup.
+	static bool FitsUtf16Ini(const IniText& text)
+	{
+		// A value is followed by the carriage return that ends its line, a name by
+		// '=' or ']', neither of which counts.
+		return !CanEndUtf16(text.section, L'\0') && !CanEndUtf16(text.key, L'\0') &&
+			!CanEndUtf16(text.value, L'\r');
+	}
+
+	// Fills out with what to write and returns Written if the INI at configPath can
+	// take it. Must be called with g_configLock held.
+	static IniWrite PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
+	                               IniText& out)
 	{
 		// A line break would end the value and start another line of the ini.
 		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
-			return false;
+			return IniWrite::CannotHold;
 
 		if (!Widen(CP_UTF8, value, out.value))
-			return false;
+			return IniWrite::CannotHold;
 
-		if (ReadsAsUtf16(ReadFileBytes(configPath)))
-			return FitsUtf16Ini(out.value);
-		return FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
+		bool shutOut = false;
+		const bool fits = ReadsAsUtf16(ReadFileBytes(configPath, &shutOut))
+			? FitsUtf16Ini(out)
+			: FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
+		if (fits)
+			return IniWrite::Written;
+		// What a file that cannot be opened could hold is not known.
+		return shutOut ? IniWrite::Failed : IniWrite::CannotHold;
 	}
 
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
@@ -313,29 +334,31 @@ namespace ModLoaderLogger
 
 		IniText text;
 		EnterCriticalSection(&g_configLock);
-		const bool storable = PrepareIniText(configPath, section, key, value, text);
+		const bool storable = PrepareIniText(configPath, section, key, value, text) == IniWrite::Written;
 		LeaveCriticalSection(&g_configLock);
 		return storable;
 	}
 
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
 	{
 		if (!g_configInitialized || !pluginName || !section || !key || !value)
-			return false;
+			return IniWrite::Failed;
 
 		wchar_t configPath[MAX_PATH];
 		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
-			return false;
+			return IniWrite::Failed;
 
 		IniText text;
 		EnterCriticalSection(&g_configLock);
 
-		const BOOL result = PrepareIniText(configPath, section, key, value, text) &&
-			WritePrivateProfileStringW(text.section, text.key, text.value, configPath);
+		IniWrite result = PrepareIniText(configPath, section, key, value, text);
+		if (result == IniWrite::Written &&
+			!WritePrivateProfileStringW(text.section, text.key, text.value, configPath))
+			result = IniWrite::Failed;
 
 		// Invalidate the cached entry so the next read reflects the write immediately,
 		// without waiting for the 500 ms mtime check to fire.
-		if (result)
+		if (result == IniWrite::Written)
 		{
 			auto it = g_fileCache.find(configPath);
 			if (it != g_fileCache.end())
@@ -348,10 +371,10 @@ namespace ModLoaderLogger
 		// Keep the loader's own copy of this plugin's values in step, so the
 		// Config tab shows what was just written. Not an OnConfigChanged: that
 		// is the caller's to fire, if the owner has not applied the change itself.
-		if (result)
+		if (result == IniWrite::Written)
 			ConfigEdit::NoteWritten(pluginName, section, key, value);
 #endif
-		return result != 0;
+		return result;
 	}
 
 	// False while the file is there but cannot be opened, as when another program
@@ -396,7 +419,7 @@ namespace ModLoaderLogger
 
 	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)
 	{
-		return self && WriteStringForPlugin(self->name, section, key, value);
+		return self && WriteStringForPlugin(self->name, section, key, value) == IniWrite::Written;
 	}
 
 	static int ConfigReadInt(const IPluginSelf* self, const char* section, const char* key, int defaultValue)
@@ -976,6 +999,11 @@ namespace ModLoaderLogger
 	void ForgetPluginSchema(const char* pluginName)
 	{
 		if (!g_configInitialized || !pluginName) return;
+
+#ifdef MODLOADER_CLIENT_BUILD
+		// A plugin that is loaded again starts with nothing marked as unsaved.
+		ConfigEdit::ForgetSaveErrors(pluginName);
+#endif
 
 		EnterCriticalSection(&g_configLock);
 		const bool dropped = g_schemas.erase(pluginName) != 0;

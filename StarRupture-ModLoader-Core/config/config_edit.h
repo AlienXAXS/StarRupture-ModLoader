@@ -45,6 +45,10 @@ namespace ConfigEdit
 //   NoteWritten the plugin wrote this value itself (IPluginConfig::Write*).
 //               Updates the table without firing OnConfigChanged: the writer
 //               already applied its own change.
+//   SaveErrorText
+//               the line a UI shows at a setting whose save did not happen.
+//   ForgetSaveErrors
+//               drops a plugin's lines when it is unloaded.
 //   Get/Snapshot/ChangeCount
 //               read side. ChangeCount goes up whenever a plugin's table
 //               changes, so a UI that cached a Snapshot knows when to re-read.
@@ -96,6 +100,13 @@ namespace ConfigEdit
 
     void SetLive(const char* pluginName, const char* section, const char* key, const char* value);
     void Commit(const char* pluginName, const char* section, const char* key);
+
+    // The line to show at a setting whose last save by Commit or SetBlocking did
+    // not happen, or null. It stays until the setting is saved, SetLive is called
+    // for it (also with the value it already shows), the plugin writes it, or
+    // ForgetSaveErrors. No file I/O and no allocation.
+    const char* SaveErrorText(const char* pluginName, const char* section, const char* key);
+    void ForgetSaveErrors(const char* pluginName);
 
     // True while a new key for this Keybind entry applies only after the plugin
     // is loaded again. No file I/O once the plugin's table is loaded.
