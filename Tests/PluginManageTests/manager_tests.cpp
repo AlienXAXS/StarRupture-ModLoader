@@ -834,6 +834,28 @@ namespace
 			std::to_string(ListedAs("B")));
 	}
 
+	std::thread g_midFreeReload;
+	std::atomic<bool> g_midFreeReturned{ false };
+	bool g_midFreeReturnedDuringFree = false;
+	std::string g_midFreeWhy;
+
+	// The free step: another thread asks to reload B while its DLL is on the
+	// way out. A reload that got past the record would wait for this free, so
+	// the wait for it here is bounded.
+	void ReloadDuringFree(HMODULE module)
+	{
+		PluginCallGate::SetFreeStep(nullptr);   // once: a reload that got through frees too
+		g_midFreeReload = std::thread([]
+		{
+			ReloadPlugin(IndexOf("B"), &g_midFreeWhy);
+			g_midFreeReturned = true;
+		});
+		for (int i = 0; i < 200 && !g_midFreeReturned; ++i)
+			Sleep(10);
+		g_midFreeReturnedDuringFree = g_midFreeReturned;
+		FreeLibrary(module);
+	}
+
 	void RefusedScan()
 	{
 		std::string why;
@@ -843,7 +865,13 @@ namespace
 		Expect(ListedAs("B") == 0, "refused scan: an unloaded plugin is not listed");
 		TakeCallbackDrops();
 		RefuseHookScans();
+		PluginCallGate::SetFreeStep(ReloadDuringFree);
 		ReloadPlugin(IndexOf("B"), &why);
+		PluginCallGate::SetFreeStep(nullptr);
+		if (g_midFreeReload.joinable())
+			g_midFreeReload.join();
+		Expect(g_midFreeReturnedDuringFree && g_midFreeWhy.find("being unloaded") != std::string::npos,
+			"refused scan: a reload asked for during the free is refused at once: " + g_midFreeWhy);
 		Expect(Count("attach B") == 2 && Count("init B") == 1, "refused scan: B is loaded again but not started");
 		Expect(Count("detach B") == 2, "refused scan: and its DLL is freed");
 		Expect(ListedAs("B") == 0, "refused scan: a refused plugin is not left listed");

@@ -362,7 +362,8 @@ namespace PluginManager
 		// service until PluginShutdown has returned and g_pluginLock is held again.
 		// PluginShutdown runs in that window without the lock (see
 		// ShutDownWithoutLock), so every other user of the record has to see
-		// this. Only read or written with g_pluginLock held.
+		// this. Also set while the DLL of a plugin refused at its hook scan is
+		// freed. Only read or written with g_pluginLock held.
 		bool isUnloading = false;
 
 		// Shut down, but still mapped because a call was running when it was to
@@ -1205,7 +1206,11 @@ namespace PluginManager
 			const HMODULE refused = plugin.hModule;
 			ForgetEntryPoints(plugin);
 			if (refused)
+			{
+				plugin.isUnloading = true;   // no reload while the lock is out
 				FreeRefused(refused, &plugin.self, plugin.fileName, true);
+				plugin.isUnloading = false;
+			}
 			ModLoaderLogger::LogError(
 				L"Plugin '%S' was NOT loaded: one or more of its hooks could not be resolved.",
 				plugin.cachedName.c_str());
