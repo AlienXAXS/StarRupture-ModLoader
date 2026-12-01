@@ -159,6 +159,12 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   the table and through the plugin's `ReadString`.
 - A hand-edited INI that spells a section or key in another case still applies its Block state on load.
 - Forgetting a plugin's `OnConfigChanged` callbacks drops its own and leaves the next plugin's alone, and `FreeShutDownPlugin` (which every unload and reload frees through) calls `ForgetRegistrations` before it waits at the call gate and again before the free, which in turn calls that. The loader's plugin manager cannot be linked into a console program, so the second half is checked by reading `plugin_manager.cpp`; deleting any of those calls fails the test.
+- A thread that takes a call gate scope, looks a schema up and reads it later holds off the free of
+  the module the schema lives in, even after the schema is forgotten. The schema is built in a page
+  of its own and the "free" takes all access to the page away. In the control case the reader takes
+  no scope, the free goes through at once and the read faults, which the test catches. This checks
+  the gate and the lookup only. No test draws the mod loader window, so these cases still pass if
+  its draw takes no scope, and they do not race lookups against changes to the schema table.
 
 Build it from the command line (it creates `ModLoader\Plugins\config` beside the exe, under
 `build\tests`, and removes its own INI files when it finishes):

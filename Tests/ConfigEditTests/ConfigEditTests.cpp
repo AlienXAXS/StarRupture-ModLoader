@@ -10,14 +10,18 @@
 #include "config/config_edit.h"
 #include "config/config_notify.h"
 #include "UI/plugin_panel_registry.h"
+#include "plugins/plugin_call_gate.h"
 
 #include <windows.h>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 // ---------------------------------------------------------------------------
@@ -1950,6 +1954,184 @@ static void Test_UnloadPathsPurgeCallbacks()
     CHECK(dropped < forget.find("#ifdef MODLOADER_CLIENT_BUILD"));   // on every build
 }
 
+// A schema is the plugin's own memory, here one page of it. Freeing the
+// "module" takes all access to the page away, so a later read of it faults.
+static const char* const kGatePlugin = "ConfigEditTestGate";
+static const SIZE_T kGatePageSize = 4096;
+
+static const char* const kGateText[3][3] = // section, key, default
+{
+    { "Gate", "Number", "1.5" },
+    { "Gate", "Count",  "7"   },
+    { "Gate", "Label",  "abc" },
+};
+
+struct GatePage
+{
+    ConfigSchema schema;
+    ConfigEntry  entries[3];
+    char         text[3][3][16];
+};
+
+struct GateRead
+{
+    const ConfigSchema* schema = nullptr;
+    int  matched = 0;
+    bool faulted = false;
+};
+
+static void*             s_gatePage = nullptr;
+static std::atomic<bool> s_gateReadDone{ false };
+static bool              s_gateReadDoneAtFree = false;
+static int               s_gateFrees = 0;
+
+static void FreeGatePage(HMODULE)
+{
+    s_gateReadDoneAtFree = s_gateReadDone.load();
+    DWORD old = 0;
+    if (VirtualProtect(s_gatePage, kGatePageSize, PAGE_NOACCESS, &old))
+        ++s_gateFrees;
+}
+
+static DWORD PageProtection(const void* page)
+{
+    MEMORY_BASIC_INFORMATION info = {};
+    VirtualQuery(page, &info, sizeof(info));
+    return info.Protect;
+}
+
+static const ConfigSchema* BuildGatePage(void* memory)
+{
+    GatePage* page = static_cast<GatePage*>(memory);
+    const ConfigValueType types[3] = { ConfigValueType::Float, ConfigValueType::Integer, ConfigValueType::String };
+    for (int i = 0; i < 3; ++i)
+    {
+        for (int j = 0; j < 3; ++j)
+            strcpy_s(page->text[i][j], kGateText[i][j]);
+        page->entries[i] = { page->text[i][0], page->text[i][1], types[i], page->text[i][2],
+                             page->text[i][2], 0.0f, 0.0f };
+    }
+    page->schema = { page->entries, 3 };
+    return &page->schema;
+}
+
+// Handles only an access violation at an address inside the page.
+static int FaultInPage(const EXCEPTION_POINTERS* info, const void* page)
+{
+    const EXCEPTION_RECORD* record = info->ExceptionRecord;
+    if (record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record->NumberParameters < 2)
+        return EXCEPTION_CONTINUE_SEARCH;
+    const ULONG_PTR at = record->ExceptionInformation[1];
+    const ULONG_PTR base = reinterpret_cast<ULONG_PTR>(page);
+    return at >= base && at < base + kGatePageSize ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void ReadGateSchema(const void* page, GateRead* read)
+{
+    if (!read->schema) return;
+    __try
+    {
+        for (int i = 0; i < read->schema->entryCount; ++i)
+        {
+            const ConfigEntry& entry = read->schema->entries[i];
+            if (strcmp(entry.section, kGateText[i][0]) == 0) ++read->matched;
+            if (strcmp(entry.key, kGateText[i][1]) == 0) ++read->matched;
+            if (strcmp(entry.defaultValue, kGateText[i][2]) == 0) ++read->matched;
+        }
+    }
+    __except (FaultInPage(GetExceptionInformation(), page))
+    {
+        read->faulted = true;
+    }
+}
+
+// Looks the schema up, stops while the plugin goes away, then reads it. With
+// gated, it holds a call gate scope from before the lookup to after the read.
+static void ReadAcrossUnload(bool gated, const void* page, HANDLE lookedUp, HANDLE carryOn, GateRead* read)
+{
+    std::optional<PluginCallGate::Scope> scope;
+    if (gated) scope.emplace();
+    read->schema = ModLoaderLogger::GetPluginSchema(kGatePlugin);
+    SetEvent(lookedUp);
+    if (WaitForSingleObject(carryOn, 10000) != WAIT_OBJECT_0)
+        return;
+    ReadGateSchema(page, read);
+    s_gateReadDone = true;
+}
+
+static void RunSchemaReadAcrossUnload(bool gated)
+{
+    void* page = VirtualAlloc(nullptr, kGatePageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    HANDLE lookedUp = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE carryOn = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(page && lookedUp && carryOn);
+    if (!page || !lookedUp || !carryOn) return;
+
+    IPluginSelf self = {};
+    self.name = kGatePlugin;
+    self.config = ModLoaderLogger::GetPluginConfig();
+    const ConfigSchema* schema = BuildGatePage(page);
+    CHECK(self.config->InitializeFromSchema(&self, schema));
+
+    s_gatePage = page;
+    s_gateReadDone = false;
+    s_gateReadDoneAtFree = false;
+    s_gateFrees = 0;
+    PluginCallGate::SetFreeStep(FreeGatePage);
+    static char fakeModuleByte;
+    const HMODULE fakeModule = reinterpret_cast<HMODULE>(&fakeModuleByte);
+
+    GateRead read;
+    std::thread reader(ReadAcrossUnload, gated, page, lookedUp, carryOn, &read);
+    CHECK(WaitForSingleObject(lookedUp, 10000) == WAIT_OBJECT_0);
+
+    // The order the loader unloads in: forget the schema, then free the module.
+    ModLoaderLogger::ForgetPluginSchema(kGatePlugin);
+    CHECK(ModLoaderLogger::GetPluginSchema(kGatePlugin) == nullptr);
+    if (gated)
+    {
+        CHECK(!PluginCallGate::FreeWhenIdle(fakeModule, kGatePlugin, 50));
+        CHECK(s_gateFrees == 0);
+        CHECK(PageProtection(page) == PAGE_READWRITE);
+        SetEvent(carryOn);
+        CHECK(PluginCallGate::FreeWhenIdle(fakeModule, kGatePlugin, 5000));
+    }
+    else
+    {
+        CHECK(PluginCallGate::FreeWhenIdle(fakeModule, kGatePlugin, 5000));
+        CHECK(s_gateFrees == 1);
+        SetEvent(carryOn);
+    }
+    reader.join();
+    PluginCallGate::SetFreeStep(nullptr);
+
+    CHECK(read.schema == schema);
+    CHECK(s_gateFrees == 1);
+    CHECK(PageProtection(page) == PAGE_NOACCESS);
+    CHECK(s_gateReadDoneAtFree == gated);
+    CHECK(read.faulted == !gated);
+    CHECK(read.matched == (gated ? 9 : 0));
+
+    DeleteFileW(IniPath(kGatePlugin).c_str());
+    CloseHandle(lookedUp);
+    CloseHandle(carryOn);
+    VirtualFree(page, 0, MEM_RELEASE);
+}
+
+// A reader holding the call gate keeps the schema's module from being freed
+// until its last read.
+static void Test_GateCoversASchemaRead()
+{
+    RunSchemaReadAcrossUnload(true);
+}
+
+// The control: without the gate the free goes through between the lookup and
+// the read, and the guarded page catches the read.
+static void Test_UngatedSchemaReadFaults()
+{
+    RunSchemaReadAcrossUnload(false);
+}
+
 // Choice entries carry their choices in description after the first '|'.
 static void Test_ChoicesFromDescription()
 {
@@ -2129,6 +2311,8 @@ int main()
     RunTest("ConfigInterfaceNotice", Test_ConfigInterfaceNotice);
     RunTest("CallbackPurgedOnUnload",       Test_CallbackPurgedOnUnload);
     RunTest("UnloadPathsPurgeCallbacks",    Test_UnloadPathsPurgeCallbacks);
+    RunTest("GateCoversASchemaRead",        Test_GateCoversASchemaRead);
+    RunTest("UngatedSchemaReadFaults",      Test_UngatedSchemaReadFaults);
     RunTest("ChoicesFromDescription",       Test_ChoicesFromDescription);
     RunTest("SameValueComparesNumbers",     Test_SameValueComparesNumbers);
     RunTest("InterfaceWriteEndsSaveError",  Test_InterfaceWriteEndsSaveError);
