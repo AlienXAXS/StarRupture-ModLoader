@@ -87,6 +87,10 @@ namespace ConfigEdit
     // is current whenever a UI opens the plugin.
     void Load(const char* pluginName);
 
+    // The same, with the schema of the one plugin meant, where another loaded
+    // plugin may have its name. Null applies no flags.
+    void Load(const char* pluginName, const ConfigSchema* schema);
+
     // Copies the plugin's entries, in INI order, into out. Returns the change
     // counter as of the copy.
     unsigned Snapshot(const char* pluginName, std::vector<Entry>& out);

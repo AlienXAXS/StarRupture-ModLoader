@@ -28,7 +28,7 @@ namespace UI::ModLoaderWindow
     // Reads the plugin's INI and applies any <key>Blocking flags to the
     // runtime blocking map so keybind suppression is active from the first
     // key event, not deferred until the config panel is first opened.
-    void LoadBlockingStateForPlugin(const char* pluginName);
+    void LoadBlockingStateForPlugin(const IPluginSelf* self, HMODULE module);
 }
 
 #endif // MODLOADER_CLIENT_BUILD

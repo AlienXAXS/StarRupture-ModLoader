@@ -119,10 +119,10 @@ namespace ModLoaderLogger
 	IPluginHookScanner* GetPluginHookScanner() { return nullptr; }
 	unsigned SdkGlobalsCallsOnThisThread() { return 0; }
 	void ForgetPluginCallbacks(HMODULE) {}
-	void ForgetPluginSchema(const char* plugin) { g_schemas.erase(plugin); }
-	const ConfigSchema* GetPluginSchema(const char* plugin)
+	void ForgetPluginSchema(const IPluginSelf* self, HMODULE) { g_schemas.erase(self->name); }
+	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE)
 	{
-		const auto found = g_schemas.find(plugin);
+		const auto found = g_schemas.find(self->name);
 		return found != g_schemas.end() ? found->second : nullptr;
 	}
 }
@@ -141,7 +141,7 @@ namespace UI
 		bool GetRestartCrashedPlugins() { return false; }
 		void SetUpdateAvailable(bool) {}
 	}
-	namespace ModLoaderWindow { void LoadBlockingStateForPlugin(const char*) {} }
+	namespace ModLoaderWindow { void LoadBlockingStateForPlugin(const IPluginSelf*, HMODULE) {} }
 	namespace PluginPanelRegistry
 	{
 		bool ForgetModule(HMODULE, DWORD) { return true; }

@@ -165,6 +165,12 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   no scope, the free goes through at once and the read faults, which the test catches. This checks
   the gate and the lookup only. No test draws the mod loader window, so these cases still pass if
   its draw takes no scope, and they do not race lookups against changes to the schema table.
+- Two plugins with one name each get their own schema from a lookup for that plugin, a third with
+  the name and no schema gets none, and dropping one's schema leaves the other's. A copy of a
+  plugin's `IPluginSelf` finds the same schema. One registered under a made-up name is found for a
+  plugin only if it lies in that plugin's DLL, and goes when that DLL does. Every schema here is
+  in the test's own exe, and another module's handle stands for another DLL. That the plugin
+  manager asks for a plugin's own schema is checked by reading `plugin_manager.cpp`.
 
 Build it from the command line (it creates `ModLoader\Plugins\config` beside the exe, under
 `build\tests`, and removes its own INI files when it finishes):

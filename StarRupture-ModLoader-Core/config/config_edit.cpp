@@ -335,6 +335,13 @@ namespace ConfigEdit
     {
         if (!pluginName) return;
 
+        Load(pluginName, ModLoaderLogger::GetPluginSchema(pluginName));
+    }
+
+    void Load(const char* pluginName, const ConfigSchema* schema)
+    {
+        if (!pluginName) return;
+
         std::vector<Entry> entries = ReadIni(pluginName);
 
         {
@@ -346,7 +353,6 @@ namespace ConfigEdit
 
         // Apply the companion <key>Blocking flag of every Keybind entry, so
         // the runtime blocking state is current whenever a UI opens the plugin.
-        const ConfigSchema* schema = ModLoaderLogger::GetPluginSchema(pluginName);
         if (!schema) return;
 
         // Walk the schema rather than the INI, and look the values up the way

@@ -1172,6 +1172,8 @@ namespace PluginManager
 			// got as far as registering anything, and leaving a half-committed
 			// plugin resident is how a stale detour outlives its module.
 			plugin.hookScanFailed = true;
+			// It had the config interface, so it may have registered a schema.
+			ModLoaderLogger::ForgetPluginSchema(&plugin.self, plugin.hModule);
 			// Forgotten first: the lock is released while the DLL is freed.
 			const HMODULE refused = plugin.hModule;
 			ForgetEntryPoints(plugin);
@@ -1230,7 +1232,7 @@ namespace PluginManager
 			success = true;
 			ModLoaderLogger::LogMessage(L"Plugin initialized: %S", plugin.cachedName.c_str());
 #ifdef MODLOADER_CLIENT_BUILD
-			UI::ModLoaderWindow::LoadBlockingStateForPlugin(plugin.cachedName.c_str());
+			UI::ModLoaderWindow::LoadBlockingStateForPlugin(&plugin.self, plugin.hModule);
 #endif
 		}
 		else
@@ -1314,7 +1316,7 @@ namespace PluginManager
 	static void ForgetRegistrations(LoadedPlugin& p)
 	{
 		// The schema the config manager cached lives inside this module.
-		ModLoaderLogger::ForgetPluginSchema(p.cachedName.c_str());
+		ModLoaderLogger::ForgetPluginSchema(&p.self, p.hModule);
 
 		// So is an OnConfigChanged callback. The slot (and with it &p.self) is
 		// kept across an unload, so a callback the plugin did not unregister
@@ -1479,7 +1481,7 @@ namespace PluginManager
 						continue;
 					// The schema and its text are the plugin's own memory, so they
 					// are copied while the lock keeps the plugin loaded.
-					const ConfigSchema* schema = ModLoaderLogger::GetPluginSchema(p->cachedName.c_str());
+					const ConfigSchema* schema = ModLoaderLogger::GetPluginSchema(&p->self, p->hModule);
 					if (!schema || !schema->entries)
 						continue;
 					ConfigAdmin::Plugin row{ p->cachedName, p->cachedVersion, {} };

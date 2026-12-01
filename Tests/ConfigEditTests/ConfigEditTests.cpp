@@ -1497,19 +1497,19 @@ static void Test_SaveErrorGoesWithThePlugin()
     PressEnter(plugin, "Plain", "typed");
     ConfigEdit::SetBlocking(plugin.name.c_str(), "Text", "Key", false);
     PressEnter(other, "Plain", "typed");
-    ModLoaderLogger::ForgetPluginSchema(plugin.name.c_str());
+    ModLoaderLogger::ForgetPluginSchema(&plugin.self, nullptr);
     CHECK_STR(SaveError(plugin, "Plain"), "");
     CHECK_STR(SaveError(plugin, "Key"), "");
     CHECK_STR(SaveError(other, "Plain"), kWriteFailed);
 
     // Also for a plugin with no schema left to forget.
     PressEnter(plugin, "Plain", "typed");
-    ModLoaderLogger::ForgetPluginSchema(plugin.name.c_str());
+    ModLoaderLogger::ForgetPluginSchema(&plugin.self, nullptr);
     CHECK_STR(SaveError(plugin, "Plain"), "");
 
     SetFileAttributesW(IniPath(plugin.name.c_str()).c_str(), FILE_ATTRIBUTE_NORMAL);
     SetFileAttributesW(IniPath(other.name.c_str()).c_str(), FILE_ATTRIBUTE_NORMAL);
-    ModLoaderLogger::ForgetPluginSchema(other.name.c_str());
+    ModLoaderLogger::ForgetPluginSchema(&other.self, nullptr);
     TearDownBound(plugin);
 }
 
@@ -2086,7 +2086,7 @@ static void RunSchemaReadAcrossUnload(bool gated)
     CHECK(WaitForSingleObject(lookedUp, 10000) == WAIT_OBJECT_0);
 
     // The order the loader unloads in: forget the schema, then free the module.
-    ModLoaderLogger::ForgetPluginSchema(kGatePlugin);
+    ModLoaderLogger::ForgetPluginSchema(&self, nullptr);
     CHECK(ModLoaderLogger::GetPluginSchema(kGatePlugin) == nullptr);
     if (gated)
     {
@@ -2259,6 +2259,47 @@ static void Test_InterfaceFailureLeavesTheTab()
 
 // ---------------------------------------------------------------------------
 
+// Two loaded plugins can report one name. Each is given its own schema, and
+// dropping one leaves the other's.
+static void Test_SameNamePluginsKeepTheirOwnSchemas()
+{
+    // Every schema here is in this exe, so it stands for a plugin's own DLL.
+    const HMODULE own = GetModuleHandleW(nullptr);
+    const HMODULE another = GetModuleHandleW(L"kernel32.dll");
+    const char* const name = "ConfigEditText_twin";
+    const TextPlugin first(name);
+    const TextPlugin second(name);
+    const TextPlugin silent(name);
+    CHECK(first.self.config->InitializeFromSchema(&first.self, &kTextSchema));
+    CHECK(second.self.config->InitializeFromSchema(&second.self, &kLanternSchema));
+
+    CHECK(ModLoaderLogger::GetPluginSchema(&first.self, own) == &kTextSchema);
+    CHECK(ModLoaderLogger::GetPluginSchema(&second.self, own) == &kLanternSchema);
+    CHECK(ModLoaderLogger::GetPluginSchema(&silent.self, another) == nullptr);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == &kLanternSchema);
+    // A copy of the loader's self is still that plugin.
+    const IPluginSelf copy = first.self;
+    CHECK(ModLoaderLogger::GetPluginSchema(&copy, another) == &kTextSchema);
+
+    ModLoaderLogger::ForgetPluginSchema(&second.self, nullptr);
+    CHECK(ModLoaderLogger::GetPluginSchema(&second.self, another) == nullptr);
+    CHECK(ModLoaderLogger::GetPluginSchema(&first.self, own) == &kTextSchema);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == &kTextSchema);
+    ModLoaderLogger::ForgetPluginSchema(&first.self, nullptr);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == nullptr);
+
+    // Registered under a name of the plugin's own making: found by its DLL, and
+    // gone when that DLL goes, whatever the name says.
+    const TextPlugin plugin("ConfigEditText_maker");
+    const TextPlugin made("ConfigEditText_madeup");
+    CHECK(made.self.config->InitializeFromSchema(&made.self, &kTextSchema));
+    const TextPlugin namesake("ConfigEditText_madeup");
+    CHECK(ModLoaderLogger::GetPluginSchema(&namesake.self, own) == &kTextSchema);
+    CHECK(ModLoaderLogger::GetPluginSchema(&namesake.self, another) == nullptr);
+    ModLoaderLogger::ForgetPluginSchema(&plugin.self, own);
+    CHECK(ModLoaderLogger::GetPluginSchema("ConfigEditText_madeup") == nullptr);
+}
+
 int main()
 {
     ModLoaderLogger::InitializeConfigManager();
@@ -2317,6 +2358,7 @@ int main()
     RunTest("SameValueComparesNumbers",     Test_SameValueComparesNumbers);
     RunTest("InterfaceWriteEndsSaveError",  Test_InterfaceWriteEndsSaveError);
     RunTest("InterfaceFailureLeavesTheTab", Test_InterfaceFailureLeavesTheTab);
+    RunTest("SameNamePluginsKeepTheirOwnSchemas", Test_SameNamePluginsKeepTheirOwnSchemas);
 
     DeleteFileW(IniPath(kPluginA).c_str());
     ModLoaderLogger::ShutdownConfigManager();

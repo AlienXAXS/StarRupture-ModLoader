@@ -10,6 +10,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace ModLoaderLogger
 {
@@ -42,7 +43,28 @@ namespace ModLoaderLogger
 	// wait for an INI read or write. g_configLock is not taken while it is held.
 	// A caller that also holds the plugin manager's lock takes that one first.
 	static CRITICAL_SECTION g_schemaLock;
-	static std::unordered_map<std::string, const ConfigSchema*> g_schemas;
+	//
+	// Two loaded plugins can report the same name, so an entry also records whose
+	// it is, and a registration or a drop by one never touches the other's.
+	struct SchemaEntry
+	{
+		std::string name;
+		// self->name as the plugin passed it. The loader gives each plugin its own
+		// copy of the name, so the address tells same-named plugins apart. It is
+		// only ever compared, never read through.
+		const char* nameAddress;
+		HMODULE module; // the DLL the schema is in, null if it is in none
+		const ConfigSchema* schema;
+	};
+	static std::vector<SchemaEntry> g_schemas; // oldest registration first
+
+	static HMODULE ModuleHolding(const void* address)
+	{
+		HMODULE module = nullptr;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		                   static_cast<LPCWSTR>(address), &module);
+		return module;
+	}
 
 	static FILETIME GetFileMtime(const wchar_t* path)
 	{
@@ -793,8 +815,13 @@ namespace ModLoaderLogger
 			return false;
 		}
 
+		SchemaEntry added{ self->name, self->name, ModuleHolding(schema), schema };
 		EnterCriticalSection(&g_schemaLock);
-		g_schemas[self->name] = schema;
+		std::erase_if(g_schemas, [&added](const SchemaEntry& old)
+		{
+			return old.name == added.name && old.nameAddress == added.nameAddress;
+		});
+		g_schemas.push_back(std::move(added));
 		LeaveCriticalSection(&g_schemaLock);
 
 		wchar_t configPath[MAX_PATH];
@@ -995,16 +1022,42 @@ namespace ModLoaderLogger
 	{
 		if (!g_configInitialized || !pluginName) return nullptr;
 
+		const ConfigSchema* schema = nullptr;
 		EnterCriticalSection(&g_schemaLock);
-		auto it = g_schemas.find(pluginName);
-		const ConfigSchema* schema = (it != g_schemas.end()) ? it->second : nullptr;
+		for (auto it = g_schemas.rbegin(); it != g_schemas.rend() && !schema; ++it)
+		{
+			if (it->name == pluginName)
+				schema = it->schema;
+		}
 		LeaveCriticalSection(&g_schemaLock);
 		return schema;
 	}
 
-	void ForgetPluginSchema(const char* pluginName)
+	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE module)
 	{
-		if (!g_configInitialized || !pluginName) return;
+		if (!g_configInitialized || !self || !self->name) return nullptr;
+
+		const ConfigSchema* byAddress = nullptr;
+		const ConfigSchema* byModule = nullptr;
+		EnterCriticalSection(&g_schemaLock);
+		for (auto it = g_schemas.rbegin(); it != g_schemas.rend() && !byAddress; ++it)
+		{
+			if (it->name != self->name)
+				continue;
+			if (it->nameAddress == self->name)
+				byAddress = it->schema;
+			// Registered with a name of the plugin's own making.
+			else if (!byModule && module && it->module == module)
+				byModule = it->schema;
+		}
+		LeaveCriticalSection(&g_schemaLock);
+		return byAddress ? byAddress : byModule;
+	}
+
+	void ForgetPluginSchema(const IPluginSelf* self, HMODULE module)
+	{
+		if (!g_configInitialized || !self || !self->name) return;
+		const char* const pluginName = self->name;
 
 #ifdef MODLOADER_CLIENT_BUILD
 		// A plugin that is loaded again starts with nothing marked as unsaved.
@@ -1012,7 +1065,13 @@ namespace ModLoaderLogger
 #endif
 
 		EnterCriticalSection(&g_schemaLock);
-		const bool dropped = g_schemas.erase(pluginName) != 0;
+		// By module too, whatever name it was registered under. A schema in no
+		// DLL goes with the name, as nothing else says whose it is.
+		const bool dropped = std::erase_if(g_schemas, [pluginName, module](const SchemaEntry& entry)
+		{
+			return entry.nameAddress == pluginName || (module && entry.module == module)
+				|| (!entry.module && entry.name == pluginName);
+		}) != 0;
 		LeaveCriticalSection(&g_schemaLock);
 		if (!dropped)
 			return;

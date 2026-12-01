@@ -3017,11 +3017,11 @@ namespace UI::ModLoaderWindow
     // Called by plugin_manager after each plugin's PluginInit completes so that
     // blocking state is active from the very first key event, not deferred until
     // the user opens the config panel for that plugin.
-    void LoadBlockingStateForPlugin(const char* pluginName)
+    void LoadBlockingStateForPlugin(const IPluginSelf* self, HMODULE module)
     {
-        if (!pluginName || !*pluginName) return;
+        if (!self || !self->name || !*self->name) return;
 
-        ConfigEdit::Load(pluginName);
+        ConfigEdit::Load(self->name, ModLoaderLogger::GetPluginSchema(self, module));
     }
 
     void Render(IModLoaderImGui* imgui)

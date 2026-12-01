@@ -80,10 +80,18 @@ namespace ModLoaderLogger
 	// plugin's own call, holds that same lock from before this call until it has
 	// copied the last string, looks up running plugins only, and hands out those
 	// copies. Any other caller takes a scope of its own.
+	//
+	// Two loaded plugins can report the same name. This gives the newest schema
+	// registered under it, whichever of them that is, so only a caller holding a
+	// scope may read it. The others ask for one plugin's own, below.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);
 
-	// Drops the cached schema pointer for a plugin. MUST be called before that
-	// plugin's DLL is unloaded.
+	// The schema registered by this plugin, never one of another plugin with the
+	// same name. self is the loader's own for the plugin, module its DLL.
+	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE module);
+
+	// Drops the cached schema pointers for a plugin, and any that lie in its DLL.
+	// MUST be called before that DLL is unloaded. self and module as above.
 	//
 	// A registered ConfigSchema lives in the plugin's own module: the entry array
 	// and every section, key and description string in it are static data inside
@@ -92,5 +100,5 @@ namespace ModLoaderLogger
 	// because Windows often leaves the pages readable for a while, which turns a
 	// crash into stale text on screen -- arguably the worse outcome, since it looks
 	// like the config UI working.
-	void ForgetPluginSchema(const char* pluginName);
+	void ForgetPluginSchema(const IPluginSelf* self, HMODULE module);
 }
