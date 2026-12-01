@@ -120,7 +120,8 @@ It compiles the loader's own `config/config_edit.cpp`, `config/config_manager.cp
 plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 
 - Registering a schema over an ini that is plain ASCII, UTF-8 bytes, code page bytes, both, or
-  UTF-16 changes no value the plugin reads and no value's bytes.
+  UTF-16 changes no value the plugin reads and no value's bytes. An empty value stays empty for
+  a text or keybind setting; every other type gets its default back.
 - A plugin's `WriteString` returns false and leaves the file alone for a value it cannot store
   as given. A Config tab save keeps the text of a UTF-16 ini, and in any other ini stores the
   same bytes as before. Cases that depend on the system code page run on 1252 and print that

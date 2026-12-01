@@ -407,7 +407,10 @@ namespace ModLoaderLogger
 				cacheKey += '\n';
 				cacheKey += entry.key;
 				auto it = overrides->find(cacheKey);
-				if (it != overrides->end())
+				// An empty value is a setting of its own only for text and for a
+				// keybind (no key). Any other type gets its default back.
+				if (it != overrides->end() && (!it->second.empty() ||
+					entry.type == ConfigValueType::String || entry.type == ConfigValueType::Keybind))
 				{
 					valueStr = it->second;
 					preserved = true;

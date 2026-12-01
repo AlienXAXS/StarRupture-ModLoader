@@ -414,12 +414,11 @@ struct TextPlugin
         std::ofstream out(IniPath(name.c_str()).c_str(), std::ios::binary);
         out.write(bytes.data(), bytes.size());
     }
-    bool Save(const char* key, const char* typed) const
+    void Save(const char* key, const char* typed) const
     {
         ConfigEdit::Load(name.c_str());
         ConfigEdit::SetLive(name.c_str(), "Text", key, typed);
         ConfigEdit::Commit(name.c_str(), "Text", key);
-        return true;
     }
 };
 
@@ -509,6 +508,51 @@ static void Test_ReformatKeepsValues()
             CHECK(Contains(plugin.Bytes(), Utf16File(line).substr(2)));
     }
     CHECK_STR(plugin.Read("Added"), "new");
+}
+
+static const ConfigEntry kBlankEntries[] =
+{
+    { "Text", "Words",  ConfigValueType::String,  "def",  "",         0.0f, 0.0f },
+    { "Text", "Bind",   ConfigValueType::Keybind, "F5",   "",         0.0f, 0.0f },
+    { "Text", "Count",  ConfigValueType::Integer, "7",    "",         0.0f, 0.0f },
+    { "Text", "Scale",  ConfigValueType::Float,   "1.5",  "",         0.0f, 0.0f },
+    { "Text", "On",     ConfigValueType::Boolean, "true", "",         0.0f, 0.0f },
+    { "Text", "Pick",   ConfigValueType::Choice,  "B",    "Pick|A|B", 0.0f, 0.0f },
+    { "Text", "Stored", ConfigValueType::Hidden,  "-1",   "",         0.0f, 0.0f },
+};
+static const ConfigSchema kBlankSchema = { kBlankEntries, 7 };
+
+// An empty value stays empty for text and for a keybind (no key). Any other
+// type gets its default back.
+static void Test_ReformatBlankValues()
+{
+    for (const bool utf16 : { false, true })
+    {
+        printf("    %s\n", utf16 ? "utf16" : "bytes");
+        const TextPlugin plugin(utf16 ? "ConfigEditText_blank16" : "ConfigEditText_blank");
+        const std::string file = "[Text]\r\nWords=\r\nBind=\r\nCount=\r\nScale=\r\nOn=\r\nPick=\r\nStored=\r\n";
+        plugin.Put(utf16 ? Utf16File(std::wstring(file.begin(), file.end())) : file);
+
+        for (int launch = 0; launch < 2; ++launch)
+        {
+            BackdateFile(plugin.name.c_str());
+            plugin.self.config->InitializeFromSchema(&plugin.self, &kBlankSchema);
+
+            CHECK_STR(plugin.Read("Words"), "");
+            CHECK_STR(plugin.Read("Bind"), "");
+            CHECK_STR(plugin.Read("Count"), "7");
+            CHECK_STR(plugin.Read("Scale"), "1.500000");
+            CHECK_STR(plugin.Read("On"), "1");
+            CHECK_STR(plugin.Read("Pick"), "B");
+            CHECK_STR(plugin.Read("Stored"), "-1");
+
+            // The typed readers, each given a default that is not the schema's.
+            const IPluginConfig* config = plugin.self.config;
+            CHECK_STR(std::to_string(config->ReadInt(&plugin.self, "Text", "Count", 99)), "7");
+            CHECK_STR(std::to_string(config->ReadFloat(&plugin.self, "Text", "Scale", 9.0f)), "1.500000");
+            CHECK_STR(std::to_string(config->ReadBool(&plugin.self, "Text", "On", false)), "1");
+        }
+    }
 }
 
 // A plugin write is stored so that the file can hold it, or WriteString returns
@@ -829,6 +873,7 @@ int main()
     RunTest("KeybindRebindOnCommit",        Test_KeybindRebindOnCommit);
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
     RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
+    RunTest("ReformatBlankValues",          Test_ReformatBlankValues);
     RunTest("WriteReportsWhatItCannotStore", Test_WriteReportsWhatItCannotStore);
     RunTest("ConfigTabKeepsUtf16Text",      Test_ConfigTabKeepsUtf16Text);
     RunTest("ConfigTabSaveKeepsBytes",      Test_ConfigTabSaveKeepsBytes);
