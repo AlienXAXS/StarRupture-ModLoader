@@ -7,6 +7,7 @@
 #include "logging/log.h"
 #include "logging/logger.h"
 #include "logging/logger_interface.h"
+#include "config/config_admin.h"
 #include "config/config_manager.h"
 #include "config/config_notify.h"
 #include "memory_scanner/hook_scanner_interface.h"
@@ -864,6 +865,9 @@ namespace PluginManager
 		return true;
 	}
 
+	// Where IPluginConfigAdmin gets the running plugins from.
+	static ConfigAdmin::Source& SettingsSource();
+
 	void InitializePluginManager()
 	{
 		InitializeCriticalSection(&g_pluginLock);
@@ -871,6 +875,7 @@ namespace PluginManager
 		PluginGuard::SetReporter(ReportGuardedCrash);
 		// Before any plugin loads: the hooks of one a server turns off are cut.
 		Hooks::Broker::SetCutQuery(&PluginGuard::IsHookCut);
+		ConfigAdmin::SetSource(&SettingsSource());
 		g_managerInitialized = true;
 		ModLoaderLogger::LogMessage(L"Plugin manager initialized");
 	}
@@ -878,6 +883,7 @@ namespace PluginManager
 	void ShutdownPluginManager()
 	{
 		g_managerInitialized = false;
+		g_featuresReady = false;   // SettingsSource takes the lock only while this is set
 		DeleteCriticalSection(&g_pluginLock);
 		if (g_initCompleteEvent) { CloseHandle(g_initCompleteEvent); g_initCompleteEvent = NULL; }
 		ModLoaderLogger::LogMessage(L"Plugin manager shutdown");
@@ -1453,6 +1459,48 @@ namespace PluginManager
 	static bool IsRunning(const LoadedPlugin& p)
 	{
 		return p.isInitialized && !p.isUnloading && !(p.hModule && PluginGuard::GetFault(p.hModule, nullptr));
+	}
+
+	namespace
+	{
+		class RunningSettings final : public ConfigAdmin::Source
+		{
+		public:
+			bool Ready() override { return g_featuresReady; }
+
+			std::vector<ConfigAdmin::Plugin> Running() override
+			{
+				const auto copy = [](const char* text) { return std::string(text ? text : ""); };
+				std::vector<ConfigAdmin::Plugin> plugins;
+				EnterCriticalSection(&g_pluginLock);
+				for (const std::unique_ptr<LoadedPlugin>& p : g_loadedPlugins)
+				{
+					if (!IsRunning(*p))
+						continue;
+					// The schema and its text are the plugin's own memory, so they
+					// are copied while the lock keeps the plugin loaded.
+					const ConfigSchema* schema = ModLoaderLogger::GetPluginSchema(p->cachedName.c_str());
+					if (!schema || !schema->entries)
+						continue;
+					ConfigAdmin::Plugin row{ p->cachedName, p->cachedVersion, {} };
+					for (int i = 0; i < schema->entryCount; ++i)
+					{
+						const ConfigEntry& entry = schema->entries[i];
+						row.settings.push_back({ copy(entry.section), copy(entry.key), entry.type,
+							copy(entry.defaultValue), copy(entry.description), entry.rangeMin, entry.rangeMax });
+					}
+					plugins.push_back(std::move(row));
+				}
+				LeaveCriticalSection(&g_pluginLock);
+				return plugins;
+			}
+		};
+	}
+
+	static ConfigAdmin::Source& SettingsSource()
+	{
+		static RunningSettings source;
+		return source;
 	}
 
 	bool GetPluginVersion(const char* name, char* out, size_t cap)

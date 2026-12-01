@@ -3,6 +3,7 @@
 // DLLs. Each game start is a process of its own, so a restart is a real one.
 #include "plugins/plugin_manager.h"
 #include "plugins/plugin_manage.h"
+#include "config/config_admin.h"
 #include "plugins/plugin_call_gate.h"
 #include "plugins/plugin_guard.h"
 #include "auto_update/auto_updater.h"
@@ -653,6 +654,77 @@ namespace
 		installer.Shutdown(2000);
 	}
 
+	// ---- the rows the settings interface reads --------------------------------
+
+	// The names listed, sorted, each followed by a space.
+	std::string Listed(const std::vector<ConfigAdmin::Plugin>& rows)
+	{
+		std::vector<std::string> names;
+		for (const ConfigAdmin::Plugin& row : rows)
+			names.push_back(row.name);
+		std::sort(names.begin(), names.end());
+		std::string text;
+		for (const std::string& name : names)
+			text += name + " ";
+		return text;
+	}
+
+	// True when the row named A holds the two entries SettingsRows declares.
+	bool HoldsDeclaredEntries(const std::vector<ConfigAdmin::Plugin>& rows)
+	{
+		for (const ConfigAdmin::Plugin& row : rows)
+		{
+			if (row.name != "A" || row.version != "1.0" || row.settings.size() != 2)
+				continue;
+			const ConfigAdmin::Setting& full = row.settings[0];
+			const ConfigAdmin::Setting& bare = row.settings[1];
+			return full.section == "General" && full.key == "Count" && full.type == ConfigValueType::Integer &&
+				full.defaultValue == "3" && full.description == "How many" && full.rangeMin == 1.0f &&
+				full.rangeMax == 9.0f && bare.section.empty() && bare.key.empty() &&
+				bare.type == ConfigValueType::String && bare.defaultValue.empty() && bare.description.empty();
+		}
+		return false;
+	}
+
+	void SettingsRows()
+	{
+		ConfigAdmin::Source* const source = RegisteredSettingsSource();
+		if (!source)
+		{
+			Expect(false, "settings: the manager gave a source");
+			return;
+		}
+		Expect(source->Running().empty(), "settings: no plugin has declared a schema, so no rows");
+
+		char section[] = "General";
+		char key[] = "Count";
+		char fallback[] = "3";
+		char description[] = "How many";
+		const ConfigEntry entries[] = {
+			{ section, key, ConfigValueType::Integer, fallback, description, 1.0f, 9.0f },
+			{ nullptr, nullptr, ConfigValueType::String, nullptr, nullptr, 0.0f, 0.0f },
+		};
+		const ConfigSchema schema{ entries, 2 };
+		DeclareSchema("A", &schema);
+		DeclareSchema("StuckC", &schema);
+		DeclareSchema("Absent", &schema);   // no plugin has this name; B declares nothing
+
+		const std::vector<ConfigAdmin::Plugin> rows = source->Running();
+		Expect(Listed(rows) == "A StuckC ", "settings: the running plugins with a schema are listed, got " + Listed(rows));
+		Expect(HoldsDeclaredEntries(rows), "settings: name, version and entries are copied, null text as empty");
+
+		Ask(ManageOp::Disable, "A.dll", ManageResult::Done, "settings");
+		DeclareSchema("A", &schema);   // the manager dropped it; a schema alone does not list a plugin
+		Expect(Listed(source->Running()) == "StuckC ", "settings: a plugin that is not running is not listed");
+
+		for (char* text : { section, key, fallback, description })
+			memset(text, 'x', strlen(text));
+		Expect(HoldsDeclaredEntries(rows), "settings: the copies stay good once the plugin's text is gone");
+
+		ShutdownPluginManager();
+		Expect(!source->Ready(), "settings: not ready after the manager shuts down");
+	}
+
 	struct Step { const char* name; void (*run)(); };
 	const Step kSteps[] = {
 		{ "disable", Disabling }, { "still-disabled", StillDisabled }, { "uninstall", Uninstalling },
@@ -662,7 +734,7 @@ namespace
 		{ "restore-disabled", RestoringDisabled }, { "restored-stays-disabled", RestoredStaysDisabled },
 		{ "copied-back", CopiedBack }, { "duplicate-name", RestoreBesideACopy }, { "vortex", VortexDeployed },
 		{ "install", Installing },
-		{ "busy-call", BusyCall },
+		{ "busy-call", BusyCall }, { "settings-rows", SettingsRows },
 	};
 
 	struct Game
@@ -713,10 +785,14 @@ int RunManagerStart(const std::string& step)
 {
 	g_step = step;
 	InitializePluginManager();
+	ConfigAdmin::Source* const settings = RegisteredSettingsSource();
+	Expect(settings && !settings->Ready(), "settings: not ready before the plugins load");
 	// In place before the first plugin loads and can install a hook.
 	Expect(RegisteredCutQuery() == reinterpret_cast<const void*>(&PluginGuard::IsHookCut), "the hook broker has the cut query");
 	LoadAllPlugins();
+	Expect(settings && !settings->Ready(), "settings: not ready before the plugins start");
 	InitAllLoadedPlugins();
+	Expect(settings && settings->Ready(), "settings: ready once the plugins have started");
 	MarkStartupComplete();
 	RefreshManagedFiles();
 
@@ -747,6 +823,7 @@ void RunManagerTests(const std::wstring& root, int& checks, int& failures)
 		{ { L"A", L"B" }, { L"vortex" } },
 		{ { L"A", L"B", L"StuckC" }, { L"install" } },
 		{ { L"A", L"StuckC" }, { L"busy-call" } },
+		{ { L"A", L"B", L"StuckC" }, { L"settings-rows" } },
 	};
 
 	wchar_t self[MAX_PATH]{};

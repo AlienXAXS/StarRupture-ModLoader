@@ -7,6 +7,7 @@
 #include "logging/log.h"
 #include "logging/logger.h"
 #include "logging/logger_interface.h"
+#include "config/config_admin.h"
 #include "config/config_manager.h"
 #include "memory_scanner/hook_scanner_interface.h"
 #include "memory_scanner/version_map.h"
@@ -39,13 +40,29 @@
 
 #undef MoveFileExW
 
+#include <map>
+
 namespace
 {
 	int g_moves = 0;
 	int g_failFirst = 0;
 	int g_failSecond = 0;
 	const void* g_cutQuery = nullptr;
+	ConfigAdmin::Source* g_settingsSource = nullptr;
+	std::map<std::string, const ConfigSchema*> g_schemas;
 }
+
+ConfigAdmin::Source* RegisteredSettingsSource()
+{
+	return g_settingsSource;
+}
+
+void DeclareSchema(const char* plugin, const ConfigSchema* schema)
+{
+	g_schemas[plugin] = schema;
+}
+
+namespace ConfigAdmin { void SetSource(Source* source) { g_settingsSource = source; } }
 
 const void* RegisteredCutQuery()
 {
@@ -102,7 +119,12 @@ namespace ModLoaderLogger
 	IPluginHookScanner* GetPluginHookScanner() { return nullptr; }
 	unsigned SdkGlobalsCallsOnThisThread() { return 0; }
 	void ForgetPluginCallbacks(HMODULE) {}
-	void ForgetPluginSchema(const char*) {}
+	void ForgetPluginSchema(const char* plugin) { g_schemas.erase(plugin); }
+	const ConfigSchema* GetPluginSchema(const char* plugin)
+	{
+		const auto found = g_schemas.find(plugin);
+		return found != g_schemas.end() ? found->second : nullptr;
+	}
 }
 
 namespace Splash
