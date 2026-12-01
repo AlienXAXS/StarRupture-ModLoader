@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <string>
 #include "plugins/plugin_interface.h"  // Use the global interface definition
 
 namespace ModLoaderLogger
@@ -17,9 +18,19 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
-	// Whether the INI starts with the UTF-16 byte order mark. Such a file holds any
-	// character; the profile API reads and writes any other in the system code page.
-	bool IsUtf16Ini(const wchar_t* path);
+	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. False,
+	// with nothing written, also when its INI cannot hold the text: a UTF-16 INI
+	// holds almost any character, any other only those of the system code page.
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+
+	// True if WriteStringForPlugin would find the INI able to hold this text.
+	// Writes nothing.
+	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+
+	// What the named plugin's own ReadString would give for the file as it is
+	// now, past any cached value.
+	bool ReadStoredStringForPlugin(const char* pluginName, const char* section, const char* key,
+	                               const char* defaultValue, std::string& out);
 
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);

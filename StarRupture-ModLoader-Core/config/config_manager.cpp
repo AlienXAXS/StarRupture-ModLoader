@@ -156,32 +156,65 @@ namespace ModLoaderLogger
 			Widen(CP_ACP, narrow, back) && wcscmp(back, text) == 0;
 	}
 
-	bool IsUtf16Ini(const wchar_t* path)
+	// Reading a UTF-16 ini, the profile API hands back nothing for some values
+	// with either of these two, which Unicode leaves unassigned.
+	static bool FitsUtf16Ini(const wchar_t* text)
 	{
-		return HasUtf16Bom(ReadFileBytes(path));
+		return !wcspbrk(text, L"\x0A00\x0A0D");
 	}
 
-	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)
+	struct IniText
 	{
-		if (!g_configInitialized || !self || !self->name || !section || !key || !value)
-			return false;
+		wchar_t section[256];
+		wchar_t key[256];
+		wchar_t value[1024];
+	};
 
-		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
-			return false;
-
+	// Fills out with what to write, or returns false if the INI at configPath
+	// cannot hold it. Must be called with g_configLock held.
+	static bool PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
+	                           IniText& out)
+	{
 		// A line break would end the value and start another line of the ini.
-		wchar_t wSection[256], wKey[256], wValue[1024];
-		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, wSection) || !Widen(CP_UTF8, key, wKey))
+		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
 			return false;
 
+		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
+		return Widen(CP_UTF8, value, out.value) &&
+			(utf16 ? FitsUtf16Ini(out.value)
+			       : FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value));
+	}
+
+	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	{
+		IPluginSelf self = {};
+		self.name = pluginName;
+		wchar_t configPath[MAX_PATH];
+		if (!g_configInitialized || !section || !key || !value ||
+			!GetPluginConfigPath(&self, configPath, MAX_PATH))
+			return false;
+
+		IniText text;
+		EnterCriticalSection(&g_configLock);
+		const bool storable = PrepareIniText(configPath, section, key, value, text);
+		LeaveCriticalSection(&g_configLock);
+		return storable;
+	}
+
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	{
+		IPluginSelf self = {};
+		self.name = pluginName;
+		wchar_t configPath[MAX_PATH];
+		if (!g_configInitialized || !section || !key || !value ||
+			!GetPluginConfigPath(&self, configPath, MAX_PATH))
+			return false;
+
+		IniText text;
 		EnterCriticalSection(&g_configLock);
 
-		const bool utf16 = IsUtf16Ini(configPath);
-		const bool storable = Widen(CP_UTF8, value, wValue) &&
-			(utf16 || (FitsCodePage(wSection) && FitsCodePage(wKey) && FitsCodePage(wValue)));
-
-		BOOL result = storable && WritePrivateProfileStringW(wSection, wKey, wValue, configPath);
+		const BOOL result = PrepareIniText(configPath, section, key, value, text) &&
+			WritePrivateProfileStringW(text.section, text.key, text.value, configPath);
 
 		// Invalidate the cached entry so the next read reflects the write immediately,
 		// without waiting for the 500 ms mtime check to fire.
@@ -198,6 +231,35 @@ namespace ModLoaderLogger
 		}
 
 		LeaveCriticalSection(&g_configLock);
+		return result != 0;
+	}
+
+	bool ReadStoredStringForPlugin(const char* pluginName, const char* section, const char* key,
+	                               const char* defaultValue, std::string& out)
+	{
+		IPluginSelf self = {};
+		self.name = pluginName;
+		wchar_t configPath[MAX_PATH];
+		if (!g_configInitialized || !GetPluginConfigPath(&self, configPath, MAX_PATH))
+			return false;
+
+		// A cached value can outlast an outside change to the file for a short
+		// while.
+		EnterCriticalSection(&g_configLock);
+		g_fileCache.erase(configPath);
+		LeaveCriticalSection(&g_configLock);
+
+		// Room for the longest value a read gets, as UTF-8.
+		char value[1024 * 3] = {};
+		if (!ConfigReadString(&self, section, key, value, sizeof(value), defaultValue))
+			return false;
+		out = value;
+		return true;
+	}
+
+	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)
+	{
+		const bool result = self && WriteStringForPlugin(self->name, section, key, value);
 
 #ifdef MODLOADER_CLIENT_BUILD
 		// Keep the loader's own copy of this plugin's values in step, so the
@@ -206,7 +268,7 @@ namespace ModLoaderLogger
 		if (result)
 			ConfigEdit::NoteWritten(self->name, section, key, value);
 #endif
-		return result != 0;
+		return result;
 	}
 
 	static int ConfigReadInt(const IPluginSelf* self, const char* section, const char* key, int defaultValue)

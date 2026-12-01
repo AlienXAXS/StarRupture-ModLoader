@@ -136,7 +136,7 @@ namespace ConfigEdit
             return others;
         }
 
-        // A UTF-16 ini holds any character, so its text is UTF-8 in the table.
+        // The table holds UTF-8, as the plugin's own reads and writes do.
         std::string ToUtf8(const wchar_t* text, size_t length)
         {
             std::string out(length * 3, '\0');
@@ -155,8 +155,6 @@ namespace ConfigEdit
             if (!GetIniPath(pluginName, iniPath, MAX_PATH))
                 return out;
 
-            const bool utf16 = ModLoaderLogger::IsUtf16Ini(iniPath);
-
             // Enumerate section names (double-NUL terminated list)
             wchar_t sectionBuf[4096] = {};
             GetPrivateProfileSectionNamesW(sectionBuf, ARRAYSIZE(sectionBuf), iniPath);
@@ -173,14 +171,11 @@ namespace ConfigEdit
                     if (!eq) continue;
 
                     Entry entry = {};
-                    snprintf(entry.section, sizeof(entry.section), "%ls", sec);
-                    int keyLen = static_cast<int>(eq - kv);
-                    if (keyLen <= 0 || keyLen >= static_cast<int>(sizeof(entry.key))) continue;
-                    snprintf(entry.key, sizeof(entry.key), "%.*ls", keyLen, kv);
-                    if (utf16)
-                        strncpy_s(entry.value, ToUtf8(eq + 1, wcslen(eq + 1)).c_str(), _TRUNCATE);
-                    else
-                        snprintf(entry.value, sizeof(entry.value), "%ls", eq + 1);
+                    const std::string key = ToUtf8(kv, static_cast<size_t>(eq - kv));
+                    if (key.empty() || key.size() >= sizeof(entry.key)) continue;
+                    strncpy_s(entry.section, ToUtf8(sec, wcslen(sec)).c_str(), _TRUNCATE);
+                    strncpy_s(entry.key, key.c_str(), _TRUNCATE);
+                    strncpy_s(entry.value, ToUtf8(eq + 1, wcslen(eq + 1)).c_str(), _TRUNCATE);
 
                     out.push_back(entry);
                 }
@@ -235,6 +230,24 @@ namespace ConfigEdit
             }
             ++t.changeCount;
             return true;
+        }
+
+        // For a save the INI cannot hold. SetLive has already passed the new
+        // text on, so the table and the plugin get back what the plugin reads:
+        // the stored value, or the default where the INI lacks the key.
+        void RestoreStored(const char* pluginName, const char* section, const char* key)
+        {
+            const ConfigEntry* entry = FindSchemaEntry(ModLoaderLogger::GetPluginSchema(pluginName), section, key);
+            std::string stored;
+            if (!ModLoaderLogger::ReadStoredStringForPlugin(pluginName, section, key,
+                                                            entry ? entry->defaultValue : "", stored))
+                return;
+
+            {
+                std::lock_guard<std::mutex> lock(s_mutex);
+                Store(s_tables[pluginName], section, key, stored.c_str());
+            }
+            UI::PluginPanelRegistry::FireConfigChanged(pluginName, section, key, stored.c_str());
         }
     }
 
@@ -367,12 +380,10 @@ namespace ConfigEdit
         wchar_t iniPath[MAX_PATH];
         if (!GetIniPath(pluginName, iniPath, MAX_PATH)) return;
 
-        wchar_t wsec[64], wkey[64], wval[256];
-        swprintf_s(wsec, L"%S", section);
-        swprintf_s(wkey, L"%S", key);
-        swprintf_s(wval, L"%S", value);
-        if (ModLoaderLogger::IsUtf16Ini(iniPath))
-            MultiByteToWideChar(CP_UTF8, 0, value, -1, wval, ARRAYSIZE(wval));
+        wchar_t wsec[64] = {}, wkey[64] = {}, wval[1024] = {};
+        MultiByteToWideChar(CP_UTF8, 0, section, -1, wsec, ARRAYSIZE(wsec));
+        MultiByteToWideChar(CP_UTF8, 0, key, -1, wkey, ARRAYSIZE(wkey));
+        MultiByteToWideChar(CP_UTF8, 0, value, -1, wval, ARRAYSIZE(wval));
 
         // Nothing to write if the file already says this.
         static const wchar_t kAbsent[] = L"\x1f<absent>\x1f";
@@ -382,7 +393,12 @@ namespace ConfigEdit
         if (wasOnDisk && wcscmp(onDisk, wval) == 0)
             return;
 
-        WritePrivateProfileStringW(wsec, wkey, wval, iniPath);
+        if (!ModLoaderLogger::CanStoreStringForPlugin(pluginName, section, key, value))
+        {
+            RestoreStored(pluginName, section, key);
+            return;
+        }
+        ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value);
 
         // A Keybind whose value changed: live-rebind any active keybind
         // registrations for this plugin and transfer blocking state.
@@ -391,9 +407,9 @@ namespace ConfigEdit
         {
             // With the key missing from the ini (it could not be written, or
             // was taken out since), the plugin read the default and is on it.
-            char oldValue[256] = {};
+            char oldValue[sizeof(Entry::value)] = {};
             if (wasOnDisk)
-                snprintf(oldValue, sizeof(oldValue), "%ls", onDisk);
+                strncpy_s(oldValue, ToUtf8(onDisk, wcslen(onDisk)).c_str(), _TRUNCATE);
             else if (entry->defaultValue)
                 strncpy_s(oldValue, entry->defaultValue, _TRUNCATE);
 
@@ -401,7 +417,7 @@ namespace ConfigEdit
             // Read from INI (the ground truth) rather than the runtime map so this
             // works correctly even if the map entry was never explicitly set.
             wchar_t wblkKey[128];
-            swprintf_s(wblkKey, L"%SBlocking", key);
+            swprintf_s(wblkKey, L"%sBlocking", wkey);
             const bool wasBlocking = (GetPrivateProfileIntW(wsec, wblkKey, 0, iniPath) != 0);
 
             // Withdraw only THIS entry's claim on the old combo -- another
@@ -449,14 +465,7 @@ namespace ConfigEdit
         char blockingKey[128];
         BlockingKeyName(key, blockingKey, sizeof(blockingKey));
 
-        wchar_t iniPath[MAX_PATH];
-        if (GetIniPath(pluginName, iniPath, MAX_PATH))
-        {
-            wchar_t wsec[64], wblkKey[128];
-            swprintf_s(wsec, L"%S", section);
-            swprintf_s(wblkKey, L"%S", blockingKey);
-            WritePrivateProfileStringW(wsec, wblkKey, blocking ? L"1" : L"0", iniPath);
-        }
+        ModLoaderLogger::WriteStringForPlugin(pluginName, section, blockingKey, blocking ? "1" : "0");
 
         {
             std::lock_guard<std::mutex> lock(s_mutex);

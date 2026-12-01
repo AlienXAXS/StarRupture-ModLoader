@@ -50,13 +50,14 @@ namespace ConfigEdit
 
 namespace ConfigEdit
 {
-    // One INI value. Fixed-size so a UI can hand `value` straight to an
-    // ImGui text input.
+    // One INI value, as UTF-8. Fixed-size so a UI can hand `value` straight to
+    // an ImGui text input. 255 characters of an INI can take three times as many
+    // bytes.
     struct Entry
     {
         char section[64];
         char key[64];
-        char value[256];
+        char value[768];
     };
 
     // <configDir>\<pluginName>.ini
