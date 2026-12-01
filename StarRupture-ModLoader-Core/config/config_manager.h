@@ -38,10 +38,11 @@ namespace ModLoaderLogger
 	// INI, a read trims surrounding blanks and one pair of surrounding quotes.
 	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
-	// True if WriteStringForPlugin would find the INI able to hold this text.
-	// False too when the file cannot be opened and the text is outside the system
-	// code page. Writes nothing.
-	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+	// What WriteStringForPlugin would answer from the text and the INI as it is:
+	// Written if the INI can hold the text. Failed, not CannotHold, when the file
+	// cannot be opened and the text is outside the system code page. Writes
+	// nothing, so a write that fails only on writing still checks as Written.
+	IniWrite CheckStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// Fills a buffer of maxLen > 0 bytes, always terminated, as a plugin's
 	// ReadString does: a value that does not fit is cut after a whole UTF-8

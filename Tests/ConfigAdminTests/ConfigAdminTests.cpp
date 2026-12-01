@@ -924,6 +924,28 @@ static void Test_WriteFailed()
     CHECK(LinesStarting(L"I [ConfigAdmin]") == 0);
 
     SetFileAttributesW(IniFile("Locked").c_str(), FILE_ATTRIBUTE_NORMAL);
+
+    // While another program holds the ini, what it could hold is not known. Text
+    // outside the code page is then a failed write, not a bad value. A line
+    // break is bad whatever the file is.
+    const char* const wide = "\xE4\xB8\xAD";
+    const HANDLE held = CreateFileW(IniFile("Locked").c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    if (GetACP() == 1252)
+    {
+        CHECK(Set("Locked", "Sec", "Name", wide, PLUGIN_CONFIG_SET_CHECK_ONLY) == PLUGIN_CONFIG_ADMIN_WRITE_FAILED);
+        CHECK(Set("Locked", "Sec", "Name", wide) == PLUGIN_CONFIG_ADMIN_WRITE_FAILED);
+    }
+    else
+        printf("    skipped: needs system code page 1252, this is %u\n", GetACP());
+    CHECK(Set("Locked", "Sec", "Name", "a\nb", PLUGIN_CONFIG_SET_CHECK_ONLY) == PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    CHECK(Set("Locked", "Sec", "Name", "a\nb") == PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    CloseHandle(held);
+    CHECK(FileBytes("Locked") == "[Sec]\r\nName=old\r\n");
+    CHECK(g_heard.empty());
+    CHECK(LinesStarting(L"I [ConfigAdmin]") == 0);
+
     ConfigNotify::Forget(owner);
 }
 

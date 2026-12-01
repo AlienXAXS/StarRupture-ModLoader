@@ -323,20 +323,20 @@ namespace ModLoaderLogger
 		return shutOut ? IniWrite::Failed : IniWrite::CannotHold;
 	}
 
-	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	IniWrite CheckStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
 	{
 		if (!g_configInitialized || !pluginName || !section || !key || !value)
-			return false;
+			return IniWrite::Failed;
 
 		wchar_t configPath[MAX_PATH];
 		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
-			return false;
+			return IniWrite::Failed;
 
 		IniText text;
 		EnterCriticalSection(&g_configLock);
-		const bool storable = PrepareIniText(configPath, section, key, value, text) == IniWrite::Written;
+		const IniWrite result = PrepareIniText(configPath, section, key, value, text);
 		LeaveCriticalSection(&g_configLock);
-		return storable;
+		return result;
 	}
 
 	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)

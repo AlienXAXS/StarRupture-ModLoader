@@ -285,10 +285,13 @@ namespace ConfigAdmin
 			std::string stored;
 			if (!value || !ReadsBackAsGiven(value) ||
 				!ConfigValueCheck::CheckSettingValue(AsEntry(setting), value, stored) ||
-				!ReadsBackAsGiven(stored) ||
-				!ModLoaderLogger::CanStoreStringForPlugin(owner.c_str(), setting.section.c_str(),
-					setting.key.c_str(), stored.c_str()))
+				!ReadsBackAsGiven(stored))
 				return PLUGIN_CONFIG_ADMIN_BAD_VALUE;
+			const ModLoaderLogger::IniWrite fits = ModLoaderLogger::CheckStringForPlugin(owner.c_str(),
+				setting.section.c_str(), setting.key.c_str(), stored.c_str());
+			if (fits != ModLoaderLogger::IniWrite::Written)
+				return fits == ModLoaderLogger::IniWrite::CannotHold ? PLUGIN_CONFIG_ADMIN_BAD_VALUE
+				                                                    : PLUGIN_CONFIG_ADMIN_WRITE_FAILED;
 
 			std::string current;
 			if (!Peek(owner, setting, current))
