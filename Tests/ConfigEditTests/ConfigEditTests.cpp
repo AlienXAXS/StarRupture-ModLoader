@@ -815,14 +815,14 @@ static void Test_ConfigTabSaveKeepsText()
     plugin.Register();
     CHECK_STR(plugin.Read("Plain"), fits);
 
-    // Characters the code page lacks stay in the file as the bytes typed.
+    // Characters the code page lacks cannot be saved: the file and the plugin
+    // keep the stored value, here and after the next launch.
+    const std::string stored = plugin.Bytes();
     plugin.Save("Plain", "ok \xe4\xb8\xad \xe2\x80\x94 \xc4\x81");
-    CHECK(Contains(plugin.Bytes(), "Plain=ok \xe4\xb8\xad \xe2\x80\x94 \xc4\x81\r\n"));
-    const std::string saved = plugin.Read("Plain");
-    CHECK(saved != fits); // not the cached value from before the save
+    CHECK(plugin.Bytes() == stored);
+    CHECK_STR(plugin.Read("Plain"), fits);
     plugin.Register();
-    CHECK_STR(plugin.Read("Plain"), saved);
-    CHECK(Contains(plugin.Bytes(), "Plain=ok \xe4\xb8\xad \xe2\x80\x94 \xc4\x81\r\n"));
+    CHECK_STR(plugin.Read("Plain"), fits);
     CHECK(Contains(plugin.Bytes(), "Ansi=caf\xe9\r\n"));
 
     // A long value takes more room as UTF-8 than in the file. Editing it
@@ -848,6 +848,77 @@ static void Test_ConfigTabSaveKeepsText()
     CHECK_STR(Shown(plugin, "Plain"), longText);
     plugin.Save("Plain", (Shown(plugin, "Plain") + "!").c_str());
     CHECK(Contains(plugin.Bytes(), Utf16File(L"Plain=" + longWide + L"!\r\n").substr(2)));
+}
+
+static const ConfigEntry kRefusedEntries[] =
+{
+    { "Text", "Plain", ConfigValueType::String,  "x",  "", 0.0f, 0.0f },
+    { "Text", "Key",   ConfigValueType::Keybind, "F5", "", 0.0f, 0.0f },
+};
+static const ConfigSchema kRefusedSchema = { kRefusedEntries, 2 };
+
+static std::string TableValue(const TextPlugin& plugin, const char* key)
+{
+    char value[sizeof(ConfigEdit::Entry::value)] = {};
+    ConfigEdit::Get(plugin.name.c_str(), "Text", key, value, sizeof(value));
+    return value;
+}
+
+// After a refused save the file, the table and the last notice to the plugin
+// all give the stored value, and no key binding moves.
+static void Test_ConfigTabRefusedSave()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_refused");
+    const char* const name = plugin.name.c_str();
+    plugin.Put("[Text]\r\nPlain=caf\xe9\r\nKey=F5\r\nKeyBlocking=1\r\n");
+    BackdateFile(name);
+    plugin.self.config->InitializeFromSchema(&plugin.self, &kRefusedSchema);
+    ConfigEdit::Load(name);
+    CHECK_STR(plugin.Read("Plain"), "caf\xc3\xa9");
+    const std::string bytes = plugin.Bytes();
+    TestDoubles::SetPluginSelves(&plugin.self);
+    plugin.self.config->RegisterOnChanged(&plugin.self, OnChangedA);
+    g_callsA.clear();
+    const char* const typed = "\xe4\xb8\xad";
+
+    // The live notice carries the typed text before the save.
+    ConfigEdit::SetLive(name, "Text", "Plain", typed);
+    CHECK_STR(TableValue(plugin, "Plain"), typed);
+    const unsigned changes = ConfigEdit::ChangeCount(name);
+    ConfigEdit::Commit(name, "Text", "Plain");
+    CHECK(plugin.Bytes() == bytes);
+    CHECK_STR(TableValue(plugin, "Plain"), "caf\xc3\xa9");
+    CHECK(ConfigEdit::ChangeCount(name) != changes); // the tab reads the table again
+    CHECK_STR(plugin.Read("Plain"), "caf\xc3\xa9");
+    CHECK(g_callsA.size() == 2);
+    CHECK_STR(g_callsA.empty() ? std::string() : g_callsA.back(), "Text.Plain=caf\xc3\xa9");
+
+    TestDoubles::ResetRecordedCalls();
+    g_callsA.clear();
+    ConfigEdit::SetLive(name, "Text", "Key", typed);
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK(plugin.Bytes() == bytes);
+    CHECK_STR(TableValue(plugin, "Key"), "F5");
+    CHECK_STR(g_callsA.empty() ? std::string() : g_callsA.back(), "Text.Key=F5");
+    CHECK(TestDoubles::rebindCalls.empty());
+    CHECK(TestDoubles::blockingCalls.empty());
+
+    // A key the file has lost reads as its default, and stays out of the file.
+    const std::string without = "[Text]\r\nKey=F5\r\n";
+    plugin.Put(without);
+    BackdateFile(name);
+    g_callsA.clear();
+    ConfigEdit::SetLive(name, "Text", "Plain", typed);
+    ConfigEdit::Commit(name, "Text", "Plain");
+    CHECK(plugin.Bytes() == without);
+    CHECK_STR(TableValue(plugin, "Plain"), "x");
+    CHECK_STR(g_callsA.empty() ? std::string() : g_callsA.back(), "Text.Plain=x");
+
+    ConfigNotify::Forget(&plugin.self);
+    TestDoubles::SetPluginSelves(&g_selfA, &g_selfB);
 }
 
 // The Config tab and the plugin see the same text, whichever of them wrote it,
@@ -1171,6 +1242,7 @@ int main()
     RunTest("ConfigTabKeepsUtf16Text",      Test_ConfigTabKeepsUtf16Text);
     RunTest("ConfigTabSaveKeepsBytes",      Test_ConfigTabSaveKeepsBytes);
     RunTest("ConfigTabSaveKeepsText",       Test_ConfigTabSaveKeepsText);
+    RunTest("ConfigTabRefusedSave",         Test_ConfigTabRefusedSave);
     RunTest("TabAndPluginAgree",            Test_TabAndPluginAgree);
     RunTest("BlockingSeenByNextRead",       Test_BlockingSeenByNextRead);
     RunTest("ClampedValueIsPersisted",      Test_ClampedValueIsPersisted);

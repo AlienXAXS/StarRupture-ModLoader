@@ -229,6 +229,26 @@ namespace ConfigEdit
             ++t.changeCount;
             return true;
         }
+
+        // For a save the INI cannot hold. SetLive has already passed the new
+        // text on, so the table and the plugin get back what the plugin reads:
+        // the stored value, or the default where the INI lacks the key. Both
+        // come from the file as it is now, not from the value cache.
+        void RestoreStored(const char* pluginName, const char* section, const char* key)
+        {
+            const ConfigEntry* entry = FindSchemaEntry(ModLoaderLogger::GetPluginSchema(pluginName), section, key);
+            std::string stored;
+            ModLoaderLogger::ForgetCachedValues(pluginName);
+            if (!ModLoaderLogger::PeekStringForPlugin(pluginName, section, key,
+                                                      entry ? entry->defaultValue : "", stored))
+                return;
+
+            {
+                std::lock_guard<std::mutex> lock(s_mutex);
+                Store(s_tables[pluginName], section, key, stored.c_str());
+            }
+            ConfigNotify::Fire(pluginName, section, key, stored.c_str());
+        }
     }
 
     bool GetIniPath(const char* pluginName, wchar_t* outPath, size_t outLen)
@@ -373,9 +393,12 @@ namespace ConfigEdit
         if (wasOnDisk && wcscmp(onDisk, wval) == 0)
             return;
 
-        // keepBytes: what was typed stays in the file even where the code page
-        // cannot hold it as text.
-        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value, true))
+        if (!ModLoaderLogger::CanStoreStringForPlugin(pluginName, section, key, value))
+        {
+            RestoreStored(pluginName, section, key);
+            return;
+        }
+        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value))
             return;
 
         // A Keybind whose value changed: live-rebind any active keybind

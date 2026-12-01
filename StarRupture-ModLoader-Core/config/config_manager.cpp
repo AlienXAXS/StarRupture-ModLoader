@@ -158,6 +158,20 @@ namespace ModLoaderLogger
 		return true;
 	}
 
+	void ForgetCachedValues(const char* pluginName)
+	{
+		if (!g_configInitialized || !pluginName)
+			return;
+
+		wchar_t configPath[MAX_PATH];
+		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
+			return;
+
+		EnterCriticalSection(&g_configLock);
+		g_fileCache.erase(configPath);
+		LeaveCriticalSection(&g_configLock);
+	}
+
 	bool PeekIntForPlugin(const char* pluginName, const char* section, const char* key, int defaultValue, int& out)
 	{
 		if (!g_configInitialized || !pluginName || !section || !key)
@@ -252,17 +266,6 @@ namespace ModLoaderLogger
 			Widen(CP_ACP, narrow, back) && wcscmp(back, text) == 0;
 	}
 
-	// Widens text so that a write in the system code page stores its bytes as
-	// they are. False if that code page cannot carry them.
-	template <int N>
-	static bool WidenBytes(const char* text, wchar_t (&out)[N])
-	{
-		char back[N];
-		return Widen(CP_ACP, text, out) &&
-			WideCharToMultiByte(CP_ACP, 0, out, -1, back, N, nullptr, nullptr) > 0 &&
-			strcmp(back, text) == 0;
-	}
-
 	// Reading a UTF-16 ini, the profile API hands back nothing for some values
 	// with either of these two, which Unicode leaves unassigned.
 	static bool FitsUtf16Ini(const wchar_t* text)
@@ -278,22 +281,18 @@ namespace ModLoaderLogger
 	};
 
 	// Fills out with what to write, or returns false if the INI at configPath
-	// cannot hold it. See WriteStringForPlugin for keepBytes. Must be called
-	// with g_configLock held.
+	// cannot hold it. Must be called with g_configLock held.
 	static bool PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
-	                           bool keepBytes, IniText& out)
+	                           IniText& out)
 	{
 		// A line break would end the value and start another line of the ini.
 		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
 			return false;
 
 		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
-		bool storable = Widen(CP_UTF8, value, out.value) &&
+		return Widen(CP_UTF8, value, out.value) &&
 			(utf16 ? FitsUtf16Ini(out.value)
 			       : FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value));
-		if (!storable && keepBytes && !utf16)
-			storable = WidenBytes(value, out.value);
-		return storable;
 	}
 
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
@@ -307,13 +306,12 @@ namespace ModLoaderLogger
 
 		IniText text;
 		EnterCriticalSection(&g_configLock);
-		const bool storable = PrepareIniText(configPath, section, key, value, false, text);
+		const bool storable = PrepareIniText(configPath, section, key, value, text);
 		LeaveCriticalSection(&g_configLock);
 		return storable;
 	}
 
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value,
-	                          bool keepBytes)
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
 	{
 		if (!g_configInitialized || !pluginName || !section || !key || !value)
 			return false;
@@ -325,7 +323,7 @@ namespace ModLoaderLogger
 		IniText text;
 		EnterCriticalSection(&g_configLock);
 
-		BOOL result = PrepareIniText(configPath, section, key, value, keepBytes, text) &&
+		BOOL result = PrepareIniText(configPath, section, key, value, text) &&
 			WritePrivateProfileStringW(text.section, text.key, text.value, configPath);
 
 		// Invalidate the cached entry so the next read reflects the write immediately,

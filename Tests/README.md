@@ -126,8 +126,10 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   alone for a value they cannot store as given.
 - Text saved from the Config tab is what the plugin's `ReadString` returns, and a value a plugin
   writes shows in the tab as the same text, in a UTF-16 ini and in a code page one. A Config tab
-  save keeps characters the code page lacks as the bytes typed. Cases that depend on the system
-  code page run on 1252 and print that they are skipped elsewhere.
+  save of text the ini can't hold writes nothing and moves no key binding, and the tab and the
+  plugin's last change notice get the stored value back, as the ini has it at that moment.
+  Cases that depend on the system code page run on 1252 and print that they are skipped
+  elsewhere.
 - `SetLive` changes the value and notifies without touching the file; `Commit` writes it; a second
   `Commit` with nothing changed does not rewrite the file.
 - A handler that answers a change by calling `SetLive` again (a clamp) does not deadlock.

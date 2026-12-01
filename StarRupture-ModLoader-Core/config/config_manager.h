@@ -25,14 +25,10 @@ namespace ModLoaderLogger
 	// too long, or the INI is not UTF-16 and the system code page lacks one of its
 	// characters. As with any INI, a read trims surrounding blanks and one pair of
 	// surrounding quotes.
-	// With keepBytes, a value the code page lacks characters for is stored as its
-	// UTF-8 bytes instead, where the code page can carry them. A read then returns
-	// those bytes decoded in the code page, not the text given.
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value,
-	                          bool keepBytes = false);
+	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
-	// True if WriteStringForPlugin, without keepBytes, would find the INI able
-	// to hold this text. Writes nothing.
+	// True if WriteStringForPlugin would find the INI able to hold this text.
+	// Writes nothing.
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// Gives what the named plugin's own ReadString would, with a buffer large
@@ -40,6 +36,11 @@ namespace ModLoaderLogger
 	// plugin's read, it adds nothing to the value cache.
 	bool PeekStringForPlugin(const char* pluginName, const char* section, const char* key, const char* defaultValue,
 	                         std::string& out);
+
+	// Drops the values cached from the named plugin's INI, so that the next read
+	// of each comes from the file. A cached value can otherwise outlast an outside
+	// change to the file for a short while.
+	void ForgetCachedValues(const char* pluginName);
 
 	// Gives what the named plugin's own ReadInt would, with defaultValue as its
 	// default.
