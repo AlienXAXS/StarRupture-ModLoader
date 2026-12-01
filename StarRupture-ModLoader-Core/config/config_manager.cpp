@@ -4,6 +4,7 @@
 #include "logging/logger.h"
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -116,7 +117,7 @@ namespace ModLoaderLogger
 		return value;
 	}
 
-	void CopyToPlugin(const std::string& value, char* out, int maxLen)
+	void CopyToPlugin(std::string_view value, char* out, int maxLen)
 	{
 		size_t length = value.size();
 		if (length >= static_cast<size_t>(maxLen))
@@ -154,20 +155,6 @@ namespace ModLoaderLogger
 
 		LeaveCriticalSection(&g_configLock);
 		return true;
-	}
-
-	void ForgetCachedValues(const char* pluginName)
-	{
-		if (!g_configInitialized || !pluginName)
-			return;
-
-		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
-			return;
-
-		EnterCriticalSection(&g_configLock);
-		g_fileCache.erase(configPath);
-		LeaveCriticalSection(&g_configLock);
 	}
 
 	bool PeekIntForPlugin(const char* pluginName, const char* section, const char* key, int defaultValue, int& out)
@@ -264,11 +251,14 @@ namespace ModLoaderLogger
 			Widen(CP_ACP, narrow, back) && wcscmp(back, text) == 0;
 	}
 
-	// Reading a UTF-16 ini, the profile API hands back nothing for some values
-	// with either of these two, which Unicode leaves unassigned.
-	static bool FitsUtf16Ini(const wchar_t* text)
+	// The byte order mark is not enough: the profile API takes an ini as UTF-16
+	// only while IsTextUnicode also accepts the file. Otherwise it reads it in
+	// the system code page, where every key looks missing, and appends the next
+	// write as code page text.
+	static bool ReadsAsUtf16(const std::string& bytes)
 	{
-		return !wcschr(text, L'\x0A00') && !wcschr(text, L'\x0A0D');
+		return HasUtf16Bom(bytes) &&
+			IsTextUnicode(bytes.data(), static_cast<int>(bytes.size()), nullptr);
 	}
 
 	struct IniText
@@ -277,6 +267,23 @@ namespace ModLoaderLogger
 		wchar_t key[256];
 		wchar_t value[1024];
 	};
+
+	// Values that can leave a UTF-16 ini no longer taken as one: any with U+0A0D,
+	// U+FFFE or U+FFFF, and any whose last character, spaces and tabs aside, is
+	// in U+0A00 to U+0AFF. These did that to a short ini when every BMP character
+	// was tried alone, first, in the middle and last in a value. IsTextUnicode
+	// judges the whole file, so the rule also refuses some values that a longer
+	// ini would keep, and it says nothing about values that mix several unusual
+	// characters.
+	static bool FitsUtf16Ini(const wchar_t* value)
+	{
+		if (wcspbrk(value, L"\x0A0D\xFFFE\xFFFF"))
+			return false;
+		size_t length = wcslen(value);
+		while (length > 0 && (value[length - 1] == L' ' || value[length - 1] == L'\t'))
+			--length;
+		return length == 0 || (value[length - 1] & 0xFF00) != 0x0A00;
+	}
 
 	// Fills out with what to write, or returns false if the INI at configPath
 	// cannot hold it. Must be called with g_configLock held.
@@ -287,10 +294,12 @@ namespace ModLoaderLogger
 		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
 			return false;
 
-		const bool utf16 = HasUtf16Bom(ReadFileBytes(configPath));
-		return Widen(CP_UTF8, value, out.value) &&
-			(utf16 ? FitsUtf16Ini(out.value)
-			       : FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value));
+		if (!Widen(CP_UTF8, value, out.value))
+			return false;
+
+		if (ReadsAsUtf16(ReadFileBytes(configPath)))
+			return FitsUtf16Ini(out.value);
+		return FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
 	}
 
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
@@ -321,7 +330,7 @@ namespace ModLoaderLogger
 		IniText text;
 		EnterCriticalSection(&g_configLock);
 
-		BOOL result = PrepareIniText(configPath, section, key, value, text) &&
+		const BOOL result = PrepareIniText(configPath, section, key, value, text) &&
 			WritePrivateProfileStringW(text.section, text.key, text.value, configPath);
 
 		// Invalidate the cached entry so the next read reflects the write immediately,
@@ -343,6 +352,46 @@ namespace ModLoaderLogger
 			ConfigEdit::NoteWritten(pluginName, section, key, value);
 #endif
 		return result != 0;
+	}
+
+	// False while the file is there but cannot be opened, as when another program
+	// holds it. The profile API then makes every key look missing.
+	static bool CanOpenForRead(const wchar_t* path)
+	{
+		const HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file == INVALID_HANDLE_VALUE)
+			return GetLastError() == ERROR_FILE_NOT_FOUND;
+		CloseHandle(file);
+		return true;
+	}
+
+	bool ReadStoredStringForPlugin(const char* pluginName, const char* section, const char* key,
+	                               const char* defaultValue, std::string& out)
+	{
+		wchar_t configPath[MAX_PATH];
+		if (!g_configInitialized || !GetPluginConfigPath(pluginName, configPath, MAX_PATH))
+			return false;
+
+		// Room for the longest value a read gets, as UTF-8.
+		char value[1024 * 3] = {};
+
+		EnterCriticalSection(&g_configLock);
+		bool read = CanOpenForRead(configPath);
+		if (read)
+		{
+			// A cached value can outlast an outside change to the file for a
+			// short while.
+			g_fileCache.erase(configPath);
+			IPluginSelf self = {};
+			self.name = pluginName;
+			read = ConfigReadString(&self, section, key, value, sizeof(value), defaultValue);
+		}
+		LeaveCriticalSection(&g_configLock);
+
+		if (read)
+			out = value;
+		return read;
 	}
 
 	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)

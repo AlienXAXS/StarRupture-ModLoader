@@ -122,14 +122,22 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 - Registering a schema over an ini that is plain ASCII, UTF-8 bytes, code page bytes, both, or
   UTF-16 changes no value the plugin reads and no value's bytes. An empty value stays empty for
   a text or keybind setting; every other type gets its default back.
-- A plugin's `WriteString`, and `WriteStringForPlugin` under it, return false and leave the file
-  alone for a value they cannot store as given.
-- Text saved from the Config tab is what the plugin's `ReadString` returns, and a value a plugin
-  writes shows in the tab as the same text, in a UTF-16 ini and in a code page one. A Config tab
-  save of text the ini can't hold writes nothing and moves no key binding, and the tab and the
-  plugin's last change notice get the stored value back, as the ini has it at that moment.
-  Cases that depend on the system code page run on 1252 and print that they are skipped
-  elsewhere.
+- A plugin's `WriteString`, and `WriteStringForPlugin` under it, return false and leaves the file alone for a value it cannot store as
+  given. In both kinds of ini the Config tab and a plugin's `ReadString` give the same text,
+  whichever of them wrote it.
+- A UTF-16 ini cannot hold a value with U+0A0D, U+FFFE or U+FFFF, or one whose last character
+  (spaces and tabs aside) is in U+0A00 to U+0AFF, since those can stop it being read as UTF-16. The
+  test also checks that the profile API on its own damages a short ini with each of them.
+- A Config tab save that fails, because the file cannot hold the text or is read-only, changes
+  nothing: the file, the tab and the last `OnConfigChanged` all give the stored value, no key
+  binding moves and the Block toggle stays as it was. While another program holds the file, so it
+  cannot be read either, the tab and the plugin keep what they had and no default is passed on.
+- Where the profile API reads a saved value back differently (spaces at either end, quotes around
+  it, a trailing tab), the tab, the last `OnConfigChanged` and a key binding take what the plugin
+  reads.
+- A value too long for the Config tab is cut after a whole character, and saving it unchanged leaves
+  the file alone.
+- Cases that depend on the system code page run on 1252 and print that they are skipped elsewhere.
 - `SetLive` changes the value and notifies without touching the file; `Commit` writes it; a second
   `Commit` with nothing changed does not rewrite the file.
 - A handler that answers a change by calling `SetLive` again (a clamp) does not deadlock.

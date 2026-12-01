@@ -1620,6 +1620,8 @@ static void OwnBindAfterBlankClaimReplacesIt()
     CHECK_HEARD(VK_F7, 0, 0);
     CHECK_HEARD(VK_F6, 0, 1);
     CHECK(NamedCount() == 1);
+    CHECK(!NeedsReload(kFlash, false, {}));
+    CHECK(!Hooks::Input::HasKeybindPending(kLantern));
 
     // The same key the page gave it: still one, now under a name it knows.
     ResetLantern();
@@ -1734,6 +1736,152 @@ static void NonBlankRebindMovesAtOnce()
     CHECK(NamedCount() == 1);
 }
 
+// The same for a plain re-bind: moving both would put one setting's callback on
+// the other's key, and a later clear and bind would carry it along.
+static void SharedKeyRebindIsNotGuessed()
+{
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F10", OnFlash);
+    Rebind(kFlash, "F10", "F6", OtherIs(kOpen, "F10"));
+    CHECK_HEARD(VK_F10, 1, 1);
+    CHECK_HEARD(VK_F6, 0, 0);
+    CHECK(NeedsReload(kFlash, false, OtherIs(kOpen, "F10")));
+    CHECK(!NeedsReload(kOpen, false, OtherIs(kFlash, "F6")));
+
+    Rebind(kFlash, "F6", "F10", OtherIs(kOpen, "F10"));
+    CHECK(!NeedsReload(kFlash, false, OtherIs(kOpen, "F10")));
+
+    // One callback for two settings, brought together on one key: it is
+    // registered once, and stays for the setting that did not move.
+    ResetLantern();
+    Register("F9", OnOpen);
+    Register("F8", OnOpen);
+    Rebind(kFlash, "F8", "F9", OtherIs(kOpen, "F9"));
+    CHECK_HEARD(VK_F9, 1, 0);
+    CHECK(NamedCount() == 1);
+    Rebind(kFlash, "F9", "F7", OtherIs(kOpen, "F9"));
+    CHECK_HEARD(VK_F9, 1, 0);
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK(NeedsReload(kFlash, false, OtherIs(kOpen, "F9")));
+}
+
+// A setting out of step still holds the key its callback is on, whatever the
+// config page shows for it.
+static void OutOfStepSettingHoldsItsKey()
+{
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F10", OnFlash);
+    Rebind(kOpen, "F10", "", OtherIs(kFlash, "F10"));
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F10"));
+    Rebind(kFlash, "F10", "", OtherIs(kOpen, "F8"));
+    Rebind(kFlash, "", "F7", OtherIs(kOpen, "F8"));
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK_HEARD(VK_F10, 1, 1);
+    CHECK(NeedsReload(kOpen, false, OtherIs(kFlash, "F7")));
+    CHECK(NeedsReload(kFlash, false, OtherIs(kOpen, "F8")));
+
+    // A plain re-bind, with the other setting cleared.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F10", OnFlash);
+    Rebind(kOpen, "F10", "", OtherIs(kFlash, "F10"));
+    Rebind(kFlash, "F10", "F6", OtherIs(kOpen, ""));
+    CHECK_HEARD(VK_F6, 0, 0);
+    CHECK_HEARD(VK_F10, 1, 1);
+    CHECK(NeedsReload(kOpen, true, OtherIs(kFlash, "F6")));
+    CHECK(NeedsReload(kFlash, false, OtherIs(kOpen, "")));
+}
+
+// A plugin may spell a key name differently from the ini.
+static void ClearFindsAKeySpeltDifferently()
+{
+    ResetLantern();
+    Register("ctrl+f8", OnOpen);
+    Rebind(kOpen, "Ctrl+F8", "", {});
+    SetKeyDown(VK_LCONTROL, true);
+    CHECK_HEARD(VK_F8, 0, 0);
+    SetKeyDown(VK_LCONTROL, false);
+    CHECK(NamedCount() == 0);
+}
+
+// One callback on a set key and a blank one. The config page gives the blank one
+// a key, then the plugin's own picker binds the callback elsewhere without
+// unregistering: the page's key goes, and its setting says so.
+static void SharedCallbackLosingAClaimedKeyIsLabelled()
+{
+    ResetLantern();
+    Register("F9", OnFlash);
+    Register("", OnFlash);
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F8, 0, 1);
+    CHECK(!NeedsReload(kOpen, false, OtherIs(kFlash, "F9")));
+    Register("F7", OnFlash);
+    CHECK_HEARD(VK_F8, 0, 0);
+    CHECK_HEARD(VK_F7, 0, 1);
+    CHECK_HEARD(VK_F9, 0, 1);
+    CHECK(NeedsReload(kOpen, false, OtherIs(kFlash, "F7")));
+    CHECK(!NeedsReload(kFlash, false, OtherIs(kOpen, "F8")));
+
+    // Bound to the key the page gave it, nothing is lost.
+    ResetLantern();
+    Register("F9", OnFlash);
+    Register("", OnFlash);
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F9"));
+    Register("F8", OnFlash);
+    CHECK_HEARD(VK_F8, 0, 1);
+    CHECK(!NeedsReload(kOpen, false, OtherIs(kFlash, "F9")));
+}
+
+static void PendingOnlyWhenSomethingCanBeLabelled()
+{
+    ResetLantern();
+    CHECK(!Hooks::Input::HasKeybindPending(kLantern));
+    Register("F10", OnOpen);
+    CHECK(!Hooks::Input::HasKeybindPending(kLantern));
+    Register("", OnFlash);
+    CHECK(Hooks::Input::HasKeybindPending(kLantern));
+    Rebind(kFlash, "", "F7", OtherIs(kOpen, "F10"));
+    CHECK(!Hooks::Input::HasKeybindPending(kLantern));
+    Rebind(kOpen, "F10", "", OtherIs(kFlash, "F10"));
+    CHECK(Hooks::Input::HasKeybindPending(kLantern));
+    Hooks::Input::ForgetModule(GetModuleHandleW(nullptr));
+    CHECK(!Hooks::Input::HasKeybindPending(kLantern));
+}
+
+static const std::vector<KeybindSetting> kNoOthers;
+
+static bool LabelCheckRunsWithoutAFault()
+{
+    __try
+    {
+        Hooks::Input::HasKeybindPending(kLantern);
+        Hooks::Input::KeybindNeedsReload(kLantern, kOpen, true, kNoOthers);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+// The config page asks every frame, while another thread may be unloading the
+// plugin: its module handle is only a number to compare.
+static void LabelCheckLeavesTheModuleAlone()
+{
+    ResetLantern();
+    Register("", OnOpen);
+    void* gone = VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
+    CHECK(gone != nullptr);
+    TestDoubles::pluginModule = static_cast<HMODULE>(gone);
+    CHECK(LabelCheckRunsWithoutAFault());
+    CHECK(!Hooks::Input::HasKeybindPending(kLantern));
+    TestDoubles::pluginModule = GetModuleHandleW(nullptr);
+    CHECK(Hooks::Input::HasKeybindPending(kLantern));
+    VirtualFree(gone, 0, MEM_RELEASE);
+}
+
 // A key cleared while its press is being dispatched does not fire.
 static void OnOpenClearsBoth(EModKey, EModKeyEvent)
 {
@@ -1811,6 +1959,12 @@ int main()
     RunTest("Rebind: a plugin that rebinds itself fires once", SelfHandlingPluginFiresOnce);
     RunTest("Rebind: a plugin's own bind replaces a claimed one", OwnBindAfterBlankClaimReplacesIt);
     RunTest("Rebind: two settings on one key are not guessed apart", SharedKeyIsNotGuessed);
+    RunTest("Rebind: a shared key is not moved by guess", SharedKeyRebindIsNotGuessed);
+    RunTest("Rebind: an out-of-step setting holds its key", OutOfStepSettingHoldsItsKey);
+    RunTest("Rebind: a clear finds a key spelt differently", ClearFindsAKeySpeltDifferently);
+    RunTest("Rebind: a shared callback losing its key is labelled", SharedCallbackLosingAClaimedKeyIsLabelled);
+    RunTest("Rebind: pending only when a label can show", PendingOnlyWhenSomethingCanBeLabelled);
+    RunTest("Rebind: the label check reads no module memory", LabelCheckLeavesTheModuleAlone);
     RunTest("Rebind: a set key still moves at once", NonBlankRebindMovesAtOnce);
     RunTest("Rebind: a key cleared during its dispatch does not fire", ClearedDuringDispatch);
     // Last: DisableMenuRead lasts for the process.

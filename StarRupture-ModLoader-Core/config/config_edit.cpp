@@ -127,14 +127,16 @@ namespace ConfigEdit
                 if (e.type != ConfigValueType::Keybind || !e.section || !e.key) continue;
                 if (_stricmp(e.section, section) == 0 && _stricmp(e.key, key) == 0) continue;
 
+                // A key the ini lacks reads as the default to the plugin too.
                 char value[sizeof(Entry::value)] = {};
-                Get(pluginName, e.section, e.key, value, sizeof(value));
+                if (!Get(pluginName, e.section, e.key, value, sizeof(value)) && e.defaultValue)
+                    ModLoaderLogger::CopyToPlugin(e.defaultValue, value, static_cast<int>(sizeof(value)));
                 others.push_back({SettingId(e.section, e.key), value});
             }
             return others;
         }
 
-        // The table is UTF-8, as the plugins' own reads and writes are.
+        // The table holds UTF-8, as the plugin's own reads and writes do.
         std::string ToUtf8(const wchar_t* text, size_t length)
         {
             std::string out(length * 3, '\0');
@@ -173,7 +175,7 @@ namespace ConfigEdit
                     if (key.empty() || key.size() >= sizeof(entry.key)) continue;
                     strncpy_s(entry.section, ToUtf8(sec, wcslen(sec)).c_str(), _TRUNCATE);
                     strncpy_s(entry.key, key.c_str(), _TRUNCATE);
-                    strncpy_s(entry.value, ToUtf8(eq + 1, wcslen(eq + 1)).c_str(), _TRUNCATE);
+                    ModLoaderLogger::CopyToPlugin(ToUtf8(eq + 1, wcslen(eq + 1)), entry.value, static_cast<int>(sizeof(entry.value)));
 
                     out.push_back(entry);
                 }
@@ -205,14 +207,14 @@ namespace ConfigEdit
             {
                 if (strcmp(e->value, value) == 0)
                     return false;
-                strncpy_s(e->value, value, _TRUNCATE);
+                ModLoaderLogger::CopyToPlugin(value, e->value, static_cast<int>(sizeof(e->value)));
             }
             else
             {
                 Entry entry = {};
                 strncpy_s(entry.section, section, _TRUNCATE);
                 strncpy_s(entry.key, key, _TRUNCATE);
-                strncpy_s(entry.value, value, _TRUNCATE);
+                ModLoaderLogger::CopyToPlugin(value, entry.value, static_cast<int>(sizeof(entry.value)));
 
                 auto pos = t.entries.end();
                 for (auto it = t.entries.end(); it != t.entries.begin();)
@@ -230,24 +232,25 @@ namespace ConfigEdit
             return true;
         }
 
-        // For a save the INI cannot hold. SetLive has already passed the new
-        // text on, so the table and the plugin get back what the plugin reads:
-        // the stored value, or the default where the INI lacks the key. Both
-        // come from the file as it is now, not from the value cache.
-        void RestoreStored(const char* pluginName, const char* section, const char* key)
+        // What the plugin reads for this entry from the INI as it is now, which
+        // is the default where the INI lacks the key. False, leaving out alone,
+        // while the INI cannot be read.
+        bool ReadStored(const char* pluginName, const char* section, const char* key, std::string& out)
         {
             const ConfigEntry* entry = FindSchemaEntry(ModLoaderLogger::GetPluginSchema(pluginName), section, key);
-            std::string stored;
-            ModLoaderLogger::ForgetCachedValues(pluginName);
-            if (!ModLoaderLogger::PeekStringForPlugin(pluginName, section, key,
-                                                      entry ? entry->defaultValue : "", stored))
-                return;
+            return ModLoaderLogger::ReadStoredStringForPlugin(pluginName, section, key,
+                                                              entry ? entry->defaultValue : "", out);
+        }
 
+        // SetLive has already passed the typed text on. Where the plugin reads
+        // something else after a save, the table and the plugin get that.
+        void PassOnStored(const char* pluginName, const char* section, const char* key, const char* stored)
+        {
             {
                 std::lock_guard<std::mutex> lock(s_mutex);
-                Store(s_tables[pluginName], section, key, stored.c_str());
+                Store(s_tables[pluginName], section, key, stored);
             }
-            ConfigNotify::Fire(pluginName, section, key, stored.c_str());
+            ConfigNotify::Fire(pluginName, section, key, stored);
         }
     }
 
@@ -348,7 +351,7 @@ namespace ConfigEdit
         if (it == s_tables.end()) return false;
         const Entry* e = FindEntry(it->second, section, key);
         if (!e) return false;
-        strncpy_s(out, outLen, e->value, _TRUNCATE);
+        ModLoaderLogger::CopyToPlugin(e->value, out, static_cast<int>(outLen));
         return true;
     }
 
@@ -358,7 +361,7 @@ namespace ConfigEdit
         EnsureLoaded(pluginName);
 
         char stored[sizeof(Entry::value)];
-        strncpy_s(stored, value, _TRUNCATE);
+        ModLoaderLogger::CopyToPlugin(value, stored, static_cast<int>(sizeof(stored)));
         {
             std::lock_guard<std::mutex> lock(s_mutex);
             Store(s_tables[pluginName], section, key, stored);
@@ -380,61 +383,88 @@ namespace ConfigEdit
         wchar_t iniPath[MAX_PATH];
         if (!GetIniPath(pluginName, iniPath, MAX_PATH)) return;
 
-        wchar_t wsec[64] = {}, wkey[64] = {}, wval[1024] = {};
+        wchar_t wsec[64] = {}, wkey[64] = {};
         MultiByteToWideChar(CP_UTF8, 0, section, -1, wsec, ARRAYSIZE(wsec));
         MultiByteToWideChar(CP_UTF8, 0, key, -1, wkey, ARRAYSIZE(wkey));
-        MultiByteToWideChar(CP_UTF8, 0, value, -1, wval, ARRAYSIZE(wval));
 
         // Nothing to write if the file already says this.
         static const wchar_t kAbsent[] = L"\x1f<absent>\x1f";
         wchar_t onDisk[1024] = {};
         GetPrivateProfileStringW(wsec, wkey, kAbsent, onDisk, ARRAYSIZE(onDisk), iniPath);
         const bool wasOnDisk = wcscmp(onDisk, kAbsent) != 0;
-        if (wasOnDisk && wcscmp(onDisk, wval) == 0)
-            return;
-
-        if (!ModLoaderLogger::CanStoreStringForPlugin(pluginName, section, key, value))
+        // Compared as the table would show it: saving a value that is shown cut,
+        // without a change, must not cut it in the file.
+        char oldValue[sizeof(Entry::value)] = {};
+        if (wasOnDisk)
         {
-            RestoreStored(pluginName, section, key);
+            ModLoaderLogger::CopyToPlugin(ToUtf8(onDisk, wcslen(onDisk)), oldValue, static_cast<int>(sizeof(oldValue)));
+            if (strcmp(oldValue, value) == 0)
+                return;
+        }
+
+        std::string stored;
+        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value))
+        {
+            // No key binding moves. While the INI cannot be read either, what it
+            // holds is not known, so nothing more is shown or passed on.
+            if (ReadStored(pluginName, section, key, stored))
+                PassOnStored(pluginName, section, key, stored.c_str());
             return;
         }
-        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value))
-            return;
+
+        // What the plugin reads from here on. The profile API reads some text
+        // back differently than it was written: spaces at either end, quotes
+        // around it, control characters.
+        stored = value;
+        ReadStored(pluginName, section, key, stored);
 
         // A Keybind whose value changed: live-rebind any active keybind
         // registrations for this plugin and transfer blocking state.
         const ConfigEntry* entry = FindSchemaEntry(ModLoaderLogger::GetPluginSchema(pluginName), section, key);
         if (entry && entry->type == ConfigValueType::Keybind)
         {
-            char oldValue[256] = {};
-            if (wasOnDisk)
-                snprintf(oldValue, sizeof(oldValue), "%ls", onDisk);
+            // With the key missing from the ini (it could not be written, or
+            // was taken out since), the plugin read the default and is on it.
+            if (!wasOnDisk && entry->defaultValue)
+                ModLoaderLogger::CopyToPlugin(entry->defaultValue, oldValue, static_cast<int>(sizeof(oldValue)));
 
             // Transfer blocking state from the old combo to the new one.
             // Read from INI (the ground truth) rather than the runtime map so this
             // works correctly even if the map entry was never explicitly set.
             wchar_t wblkKey[128];
-            swprintf_s(wblkKey, L"%SBlocking", key);
+            swprintf_s(wblkKey, L"%sBlocking", wkey);
             const bool wasBlocking = (GetPrivateProfileIntW(wsec, wblkKey, 0, iniPath) != 0);
 
             // Withdraw only THIS entry's claim on the old combo -- another
             // plugin still bound to it keeps its own blocking.
             SetEntryBlocking(pluginName, section, key, oldValue, false);
-            SetEntryBlocking(pluginName, section, key, value, wasBlocking);
+            SetEntryBlocking(pluginName, section, key, stored.c_str(), wasBlocking);
 
-            Hooks::Input::UpdateKeybindByName(pluginName, SettingId(section, key).c_str(), oldValue, value,
+            Hooks::Input::UpdateKeybindByName(pluginName, SettingId(section, key).c_str(), oldValue, stored.c_str(),
                                               OtherKeybinds(pluginName, section, key));
         }
+
+        // Last, so a handler that saves again finds this save finished.
+        if (stored != value)
+            PassOnStored(pluginName, section, key, stored.c_str());
     }
 
     bool KeybindNeedsReload(const char* pluginName, const char* section, const char* key)
     {
         if (!pluginName || !section || !key) return false;
 
+        // Asked for every keybind row every frame, so build nothing unless
+        // something of this plugin's could need the answer.
+        if (!Hooks::Input::HasKeybindPending(pluginName)) return false;
+
         char value[sizeof(Entry::value)] = {};
-        Get(pluginName, section, key, value, sizeof(value));
-        return Hooks::Input::KeybindNeedsReload(pluginName, SettingId(section, key).c_str(), !value[0],
-                                                OtherKeybinds(pluginName, section, key));
+        const bool blank = Get(pluginName, section, key, value, sizeof(value)) && !value[0];
+
+        // The other entries only matter for a blank one.
+        std::vector<Hooks::Input::KeybindSetting> others;
+        if (blank)
+            others = OtherKeybinds(pluginName, section, key);
+        return Hooks::Input::KeybindNeedsReload(pluginName, SettingId(section, key).c_str(), blank, others);
     }
 
     bool GetBlocking(const char* pluginName, const char* section, const char* key)
@@ -454,7 +484,9 @@ namespace ConfigEdit
         char blockingKey[128];
         BlockingKeyName(key, blockingKey, sizeof(blockingKey));
 
-        ModLoaderLogger::WriteStringForPlugin(pluginName, section, blockingKey, blocking ? "1" : "0");
+        // A toggle that cannot be saved stays as it was.
+        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, blockingKey, blocking ? "1" : "0"))
+            return;
 
         {
             std::lock_guard<std::mutex> lock(s_mutex);

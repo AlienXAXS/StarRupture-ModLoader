@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <string>
+#include <string_view>
 #include "plugins/plugin_interface.h"  // Use the global interface definition
 
 namespace ModLoaderLogger
@@ -18,23 +19,24 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
-	// Writes one value, given as UTF-8, to the named plugin's INI. The next read
-	// of it, and the Config tab, see the new value. Fires no OnConfigChanged.
-	// Returns false, leaving the file as it was, when the value cannot be stored
-	// so that it reads back as given: it is not UTF-8, it has a line break, it is
-	// too long, or the INI is not UTF-16 and the system code page lacks one of its
-	// characters. As with any INI, a read trims surrounding blanks and one pair of
-	// surrounding quotes.
+	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. The
+	// next read of the value, and the Config tab, see it. Fires no
+	// OnConfigChanged. False, leaving the file as it was, when the write fails or
+	// the value cannot be stored: it is not UTF-8, it has a line break, it is too
+	// long, or the INI cannot hold the text. A UTF-16 INI refuses the few values
+	// that can stop it being read as UTF-16, any other INI takes only the
+	// characters of the system code page. As with any INI, a read trims
+	// surrounding blanks and one pair of surrounding quotes.
 	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// True if WriteStringForPlugin would find the INI able to hold this text.
 	// Writes nothing.
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
-	// Fills a plugin's buffer of maxLen > 0 bytes, always terminated, as
+	// Fills a buffer of maxLen > 0 bytes, always terminated, as a plugin's
 	// ReadString does: a value that does not fit is cut after a whole UTF-8
 	// character.
-	void CopyToPlugin(const std::string& value, char* out, int maxLen);
+	void CopyToPlugin(std::string_view value, char* out, int maxLen);
 
 	// Gives what the named plugin's own ReadString would, with a buffer large
 	// enough for the whole value and defaultValue as its default. Unlike a
@@ -42,10 +44,11 @@ namespace ModLoaderLogger
 	bool PeekStringForPlugin(const char* pluginName, const char* section, const char* key, const char* defaultValue,
 	                         std::string& out);
 
-	// Drops the values cached from the named plugin's INI, so that the next read
-	// of each comes from the file. A cached value can otherwise outlast an outside
-	// change to the file for a short while.
-	void ForgetCachedValues(const char* pluginName);
+	// What the named plugin's own ReadString would give for the file as it is
+	// now, past any cached value. False, leaving out alone, while the file cannot
+	// be read.
+	bool ReadStoredStringForPlugin(const char* pluginName, const char* section, const char* key,
+	                               const char* defaultValue, std::string& out);
 
 	// Gives what the named plugin's own ReadInt would, with defaultValue as its
 	// default.

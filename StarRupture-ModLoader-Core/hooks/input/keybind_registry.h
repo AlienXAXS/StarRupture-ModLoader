@@ -55,6 +55,11 @@ namespace Hooks::Input
 	                         const char* oldCombo, const char* newCombo,
 	                         const std::vector<KeybindSetting>& otherSettings);
 
+	// True when something of this plugin's is waiting for a key or out of step,
+	// so KeybindNeedsReload can be true for one of its entries. Cheap enough to
+	// ask every frame. No file I/O.
+	bool HasKeybindPending(const char* pluginName);
+
 	// True while a new value of this Keybind entry (`blank`: its value is blank
 	// now) applies only after the plugin is loaded again. No file I/O.
 	bool KeybindNeedsReload(const char* pluginName, const char* settingId, bool blank,
