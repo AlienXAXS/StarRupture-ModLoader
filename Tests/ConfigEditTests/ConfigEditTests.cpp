@@ -409,6 +409,40 @@ static void Test_CommitKeepsNonAscii()
     CHECK_STR(Get(kPluginA, "Drone", "Name"), typed);
 }
 
+// A read into a buffer that is too small ends on a whole character, and does
+// not leave the short text for the reads that follow. Each size starts on a
+// key nothing has read yet, then reads it again.
+static void Test_ShortReadStaysWhole()
+{
+    FreshPluginA();
+    const std::string full = "a\xc3\xa9\xe2\x82\xac"; // 1, 2 and 3 byte characters
+    const char* expected[] = { "", "a", "a", "a\xc3\xa9", "a\xc3\xa9", "a\xc3\xa9", full.c_str() };
+
+    for (int size = 1; size <= 7; ++size)
+    {
+        const std::string key = "Short" + std::to_string(size);
+        CHECK(g_selfA.config->WriteString(&g_selfA, "Drone", key.c_str(), full.c_str()));
+
+        for (int read = 0; read < 2; ++read)
+        {
+            char value[16];
+            std::memset(value, 'X', sizeof(value));
+            value[sizeof(value) - 1] = '\0';
+            CHECK(g_selfA.config->ReadString(&g_selfA, "Drone", key.c_str(), value, size, "<default>"));
+            CHECK(std::memchr(value, '\0', size) != nullptr);
+            CHECK_STR(std::string(value), std::string(expected[size - 1]));
+            CHECK(value[size] == 'X');
+        }
+        CHECK_STR(PluginRead("Drone", key.c_str()), full);
+    }
+
+    CHECK(g_selfA.config->WriteString(&g_selfA, "Drone", "NoRoom", full.c_str()));
+    char untouched[4] = { 'X', 'X', 'X', '\0' };
+    CHECK(!g_selfA.config->ReadString(&g_selfA, "Drone", "NoRoom", untouched, 0, "<default>"));
+    CHECK_STR(std::string(untouched), std::string("XXX"));
+    CHECK_STR(PluginRead("Drone", "NoRoom"), full);
+}
+
 // ---------------------------------------------------------------------------
 // What an ini holds in the field, kept across the next launch
 // ---------------------------------------------------------------------------
@@ -909,6 +943,7 @@ int main()
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
     RunTest("CommitSeenByNextRead",         Test_CommitSeenByNextRead);
     RunTest("CommitKeepsNonAscii",          Test_CommitKeepsNonAscii);
+    RunTest("ShortReadStaysWhole",          Test_ShortReadStaysWhole);
     RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
     RunTest("WriteReportsWhatItCannotStore", Test_WriteReportsWhatItCannotStore);
     RunTest("ConfigTabSaveKeepsText",       Test_ConfigTabSaveKeepsText);

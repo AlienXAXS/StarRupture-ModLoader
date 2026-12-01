@@ -109,6 +109,29 @@ namespace ModLoaderLogger
 		GetPrivateProfileStringW(wSection, wKey, wDefault, wValue, 1024, configPath);
 	}
 
+	static std::string ToUtf8(const wchar_t (&wValue)[1024])
+	{
+		char value[1024 * 3] = {};
+		WideCharToMultiByte(CP_UTF8, 0, wValue, -1, value, sizeof(value), nullptr, nullptr);
+		return value;
+	}
+
+	// Fills a plugin's buffer of maxLen > 0 bytes, always terminated. A value
+	// that does not fit is cut after a whole UTF-8 character.
+	static void CopyToPlugin(const std::string& value, char* out, int maxLen)
+	{
+		size_t length = value.size();
+		if (length >= static_cast<size_t>(maxLen))
+		{
+			length = static_cast<size_t>(maxLen) - 1;
+			// A continuation byte at the cut belongs to a character that started earlier.
+			while (length > 0 && (static_cast<unsigned char>(value[length]) & 0xC0) == 0x80)
+				--length;
+		}
+		value.copy(out, length);
+		out[length] = '\0';
+	}
+
 	bool PeekStringForPlugin(const char* pluginName, const char* section, const char* key, const char* defaultValue,
 	                         std::string& out)
 	{
@@ -128,9 +151,7 @@ namespace ModLoaderLogger
 		{
 			wchar_t wValue[1024];
 			ReadIniValue(configPath, section, key, defaultValue, wValue);
-			char value[1024 * 3] = {};
-			WideCharToMultiByte(CP_UTF8, 0, wValue, -1, value, sizeof(value), nullptr, nullptr);
-			out = value;
+			out = ToUtf8(wValue);
 		}
 
 		LeaveCriticalSection(&g_configLock);
@@ -141,7 +162,7 @@ namespace ModLoaderLogger
 	static bool ConfigReadString(const IPluginSelf* self, const char* section, const char* key, char* outValue,
 	                             int maxLen, const char* defaultValue)
 	{
-		if (!g_configInitialized || !self || !self->name || !section || !key || !outValue)
+		if (!g_configInitialized || !self || !self->name || !section || !key || !outValue || maxLen <= 0)
 			return false;
 
 		wchar_t configPath[MAX_PATH];
@@ -155,18 +176,18 @@ namespace ModLoaderLogger
 		PluginFileCache& fc = g_fileCache[configPath];
 		if (const std::string* cached = CacheLookup(fc, configPath, cacheKey))
 		{
-			strncpy_s(outValue, maxLen, cached->c_str(), _TRUNCATE);
+			CopyToPlugin(*cached, outValue, maxLen);
 			LeaveCriticalSection(&g_configLock);
 			return true;
 		}
 
-		// Cache miss — read from INI, populate cache
+		// Cache miss — read from INI, populate cache. The cache keeps the whole
+		// value: how much of it this caller has room for is not the next one's.
 		wchar_t wValue[1024];
 		ReadIniValue(configPath, section, key, defaultValue, wValue);
 
-		WideCharToMultiByte(CP_UTF8, 0, wValue, -1, outValue, maxLen, nullptr, nullptr);
-
-		fc.entries[cacheKey] = outValue;
+		const std::string& value = fc.entries[cacheKey] = ToUtf8(wValue);
+		CopyToPlugin(value, outValue, maxLen);
 
 		LeaveCriticalSection(&g_configLock);
 		return true;
