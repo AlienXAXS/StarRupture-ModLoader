@@ -33,6 +33,9 @@ namespace ModLoaderLogger
 	static std::unordered_map<std::wstring, PluginFileCache> g_fileCache;
 	static constexpr ULONGLONG kMtimeCheckIntervalMs = 500;
 
+	// Must always be accessed with g_configLock held. A caller that also holds
+	// the plugin manager's lock takes it first: nothing that holds g_configLock
+	// calls into the plugin manager.
 	static std::unordered_map<std::string, const ConfigSchema*> g_schemas;
 
 	static FILETIME GetFileMtime(const wchar_t* path)
@@ -697,7 +700,9 @@ namespace ModLoaderLogger
 			return false;
 		}
 
+		EnterCriticalSection(&g_configLock);
 		g_schemas[self->name] = schema;
+		LeaveCriticalSection(&g_configLock);
 
 		wchar_t configPath[MAX_PATH];
 		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
@@ -891,25 +896,29 @@ namespace ModLoaderLogger
 
 	const ConfigSchema* GetPluginSchema(const char* pluginName)
 	{
-		if (!pluginName) return nullptr;
+		if (!g_configInitialized || !pluginName) return nullptr;
+
+		EnterCriticalSection(&g_configLock);
 		auto it = g_schemas.find(pluginName);
-		return (it != g_schemas.end()) ? it->second : nullptr;
+		const ConfigSchema* schema = (it != g_schemas.end()) ? it->second : nullptr;
+		LeaveCriticalSection(&g_configLock);
+		return schema;
 	}
 
 	void ForgetPluginSchema(const char* pluginName)
 	{
-		if (!pluginName) return;
+		if (!g_configInitialized || !pluginName) return;
 
 #ifdef MODLOADER_CLIENT_BUILD
 		// A plugin that is loaded again starts with nothing marked as unsaved.
 		ConfigEdit::ForgetSaveErrors(pluginName);
 #endif
 
-		auto it = g_schemas.find(pluginName);
-		if (it == g_schemas.end())
+		EnterCriticalSection(&g_configLock);
+		const bool dropped = g_schemas.erase(pluginName) != 0;
+		LeaveCriticalSection(&g_configLock);
+		if (!dropped)
 			return;
-
-		g_schemas.erase(it);
 
 		wchar_t wName[256] = {};
 		MultiByteToWideChar(CP_UTF8, 0, pluginName, -1, wName, 256);

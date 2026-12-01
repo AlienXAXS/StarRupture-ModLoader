@@ -6,6 +6,7 @@
 #include "imgui/imgui.h"
 #include "plugin_panel_registry.h"
 #include "plugins/plugin_manager.h"
+#include "plugins/plugin_call_gate.h"
 #include "plugins/plugin_guard.h"
 #include "plugins/plugin_hook_report.h"
 #include "core/unknown_build.h"
@@ -3025,6 +3026,10 @@ namespace UI::ModLoaderWindow
 
     void Render(IModLoaderImGui* imgui)
     {
+        // The tabs read plugin info and config schemas, which live in plugin
+        // DLLs, so no DLL is freed while this draws.
+        const PluginCallGate::Scope gate;   // before plugin info or a schema is read
+
         // Before the early return below: a README page ends here when it was not
         // drawn last frame (another tab, the window closed or collapsed).
         UI::ReadmeView::BeginFrame();
