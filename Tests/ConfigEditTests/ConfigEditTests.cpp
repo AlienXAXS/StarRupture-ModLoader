@@ -276,6 +276,8 @@ static void Test_KeybindRebindOnCommit()
         CHECK_STR(TestDoubles::rebindCalls[0].plugin, kPluginA);
         CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "F5");
         CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "Ctrl+F6");
+        CHECK_STR(TestDoubles::rebindCalls[0].settingId, "Input|Boost");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "");       // the only keybind
     }
     CHECK(TestDoubles::blockingCalls.size() == 2);
     if (TestDoubles::blockingCalls.size() == 2)
@@ -493,12 +495,11 @@ struct TextPlugin
         std::ofstream out(IniPath(name.c_str()).c_str(), std::ios::binary);
         out.write(bytes.data(), bytes.size());
     }
-    bool Save(const char* key, const char* typed) const
+    void Save(const char* key, const char* typed) const
     {
         ConfigEdit::Load(name.c_str());
         ConfigEdit::SetLive(name.c_str(), "Text", key, typed);
         ConfigEdit::Commit(name.c_str(), "Text", key);
-        return true;
     }
 };
 
@@ -590,8 +591,110 @@ static void Test_ReformatKeepsValues()
     CHECK_STR(plugin.Read("Added"), "new");
 }
 
-// The shared write helper stores a value so that it reads back as given, or
-// returns false and leaves the file alone.
+static const ConfigEntry kBlankEntries[] =
+{
+    { "Text", "Words",  ConfigValueType::String,  "def",  "",         0.0f, 0.0f },
+    { "Text", "Bind",   ConfigValueType::Keybind, "F5",   "",         0.0f, 0.0f },
+    { "Text", "Count",  ConfigValueType::Integer, "7",    "",         0.0f, 0.0f },
+    { "Text", "Scale",  ConfigValueType::Float,   "1.5",  "",         0.0f, 0.0f },
+    { "Text", "On",     ConfigValueType::Boolean, "true", "",         0.0f, 0.0f },
+    { "Text", "Pick",   ConfigValueType::Choice,  "B",    "Pick|A|B", 0.0f, 0.0f },
+    { "Text", "Stored", ConfigValueType::Hidden,  "-1",   "",         0.0f, 0.0f },
+};
+static const ConfigSchema kBlankSchema = { kBlankEntries, 7 };
+
+// An empty value stays empty for text and for a keybind (no key). Any other
+// type gets its default back.
+static void Test_ReformatBlankValues()
+{
+    for (const bool utf16 : { false, true })
+    {
+        printf("    %s\n", utf16 ? "utf16" : "bytes");
+        const TextPlugin plugin(utf16 ? "ConfigEditText_blank16" : "ConfigEditText_blank");
+        const std::string file = "[Text]\r\nWords=\r\nBind=\r\nCount=\r\nScale=\r\nOn=\r\nPick=\r\nStored=\r\n";
+        plugin.Put(utf16 ? Utf16File(std::wstring(file.begin(), file.end())) : file);
+
+        for (int launch = 0; launch < 2; ++launch)
+        {
+            BackdateFile(plugin.name.c_str());
+            plugin.self.config->InitializeFromSchema(&plugin.self, &kBlankSchema);
+
+            CHECK_STR(plugin.Read("Words"), "");
+            CHECK_STR(plugin.Read("Bind"), "");
+            CHECK_STR(plugin.Read("Count"), "7");
+            CHECK_STR(plugin.Read("Scale"), "1.500000");
+            CHECK_STR(plugin.Read("On"), "1");
+            CHECK_STR(plugin.Read("Pick"), "B");
+            CHECK_STR(plugin.Read("Stored"), "-1");
+
+            // The typed readers, each given a default that is not the schema's.
+            const IPluginConfig* config = plugin.self.config;
+            CHECK_STR(std::to_string(config->ReadInt(&plugin.self, "Text", "Count", 99)), "7");
+            CHECK_STR(std::to_string(config->ReadFloat(&plugin.self, "Text", "Scale", 9.0f)), "1.500000");
+            CHECK_STR(std::to_string(config->ReadBool(&plugin.self, "Text", "On", false)), "1");
+        }
+    }
+}
+
+static const ConfigEntry kLanternEntries[] =
+{
+    { "Panel", "OpenKey",  ConfigValueType::Keybind, "F10", "", 0.0f, 0.0f },
+    { "Lamp",  "FlashKey", ConfigValueType::Keybind, "F9",  "", 0.0f, 0.0f },
+    { "Lamp",  "Label",    ConfigValueType::String,  "on",  "", 0.0f, 0.0f },
+};
+static const ConfigSchema kLanternSchema = { kLanternEntries, 3 };
+
+// The registry is told which setting changed and what the plugin's other
+// Keybind settings hold, on a clear, on the bind that follows and when the
+// config page asks about the label.
+static void Test_KeybindSettingsReachTheRegistry()
+{
+    const TextPlugin lantern("ConfigEditText_lantern");
+    lantern.self.config->InitializeFromSchema(&lantern.self, &kLanternSchema);
+    ConfigEdit::Load(lantern.name.c_str());
+    const char* const name = lantern.name.c_str();
+    TestDoubles::ResetRecordedCalls();
+
+    ConfigEdit::SetLive(name, "Panel", "OpenKey", "");
+    ConfigEdit::Commit(name, "Panel", "OpenKey");
+    CHECK(TestDoubles::rebindCalls.size() == 1);
+    if (TestDoubles::rebindCalls.size() == 1)
+    {
+        CHECK_STR(TestDoubles::rebindCalls[0].settingId, "Panel|OpenKey");
+        CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "F10");
+        CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "Lamp|FlashKey=F9;");
+    }
+
+    CHECK(!ConfigEdit::KeybindNeedsReload(name, "Panel", "OpenKey"));
+    TestDoubles::needsReloadAnswer = true;
+    CHECK(ConfigEdit::KeybindNeedsReload(name, "Lamp", "FlashKey"));
+    CHECK(TestDoubles::reloadQueries.size() == 2);
+    if (TestDoubles::reloadQueries.size() == 2)
+    {
+        CHECK_STR(TestDoubles::reloadQueries[0].plugin, name);
+        CHECK_STR(TestDoubles::reloadQueries[0].settingId, "Panel|OpenKey");
+        CHECK(TestDoubles::reloadQueries[0].blank);
+        CHECK_STR(TestDoubles::reloadQueries[0].others, "Lamp|FlashKey=F9;");
+        CHECK_STR(TestDoubles::reloadQueries[1].settingId, "Lamp|FlashKey");
+        CHECK(!TestDoubles::reloadQueries[1].blank);
+        CHECK_STR(TestDoubles::reloadQueries[1].others, "Panel|OpenKey=;");
+    }
+
+    TestDoubles::ResetRecordedCalls();
+    ConfigEdit::SetLive(name, "Panel", "OpenKey", "F8");
+    ConfigEdit::Commit(name, "Panel", "OpenKey");
+    CHECK(TestDoubles::rebindCalls.size() == 1);
+    if (TestDoubles::rebindCalls.size() == 1)
+    {
+        CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "");
+        CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "F8");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "Lamp|FlashKey=F9;");
+    }
+}
+
+// A plugin write is stored so that the file can hold it, or WriteString returns
+// false and leaves the file alone.
 static void Test_WriteReportsWhatItCannotStore()
 {
     const TextPlugin plugin("ConfigEditText_refuse");
@@ -616,11 +719,14 @@ static void Test_WriteReportsWhatItCannotStore()
         for (const char* value : { "ok \xe4\xb8\xad", "\xc4\x81" })
         {
             CHECK(!ModLoaderLogger::WriteStringForPlugin(plugin.name.c_str(), "Text", "Plain", value));
+            CHECK(!plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value));
             CHECK(plugin.Bytes() == file);
+            CHECK_STR(plugin.Read("Plain"), "old");
         }
 
         const char* fits = "caf\xc3\xa9 \xe2\x82\xac";
         CHECK(ModLoaderLogger::WriteStringForPlugin(plugin.name.c_str(), "Text", "Plain", fits));
+        CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", fits));
         CHECK_STR(plugin.Read("Plain"), fits);
         plugin.Register();
         CHECK_STR(plugin.Read("Plain"), fits);
@@ -633,6 +739,7 @@ static void Test_WriteReportsWhatItCannotStore()
     CHECK_STR(wide.Read("Plain"), "old");
     const char* any = "ok \xe4\xb8\xad \xc4\x81";
     CHECK(ModLoaderLogger::WriteStringForPlugin(wide.name.c_str(), "Text", "Plain", any));
+    CHECK(wide.self.config->WriteString(&wide.self, "Text", "Plain", any));
     CHECK_STR(wide.Read("Plain"), any);
     wide.Register();
     CHECK_STR(wide.Read("Plain"), any);
@@ -640,6 +747,55 @@ static void Test_WriteReportsWhatItCannotStore()
     CHECK_STR(wide.Read("Plain"), "\xd0\x96");
     wide.Register();
     CHECK_STR(wide.Read("Plain"), "\xd0\x96");
+}
+
+static std::string Shown(const TextPlugin& plugin, const char* key)
+{
+    ConfigEdit::Load(plugin.name.c_str());
+    char value[sizeof(ConfigEdit::Entry::value)] = {};
+    ConfigEdit::Get(plugin.name.c_str(), "Text", key, value, sizeof(value));
+    return value;
+}
+
+// In a UTF-16 ini the Config tab shows the text and a save keeps all of it.
+static void Test_ConfigTabKeepsUtf16Text()
+{
+    const TextPlugin plugin("ConfigEditText_tab16");
+    plugin.Put(Utf16File(L"[Text]\r\nPlain=caf\x00e9 \x0436 \x0416 \x4e2d\r\n"));
+    plugin.Register();
+
+    const std::string text = "caf\xc3\xa9 \xd0\xb6 \xd0\x96 \xe4\xb8\xad";
+    CHECK_STR(Shown(plugin, "Plain"), text);
+
+    // The user adds to what the tab shows.
+    plugin.Save("Plain", (Shown(plugin, "Plain") + "!").c_str());
+    CHECK_STR(plugin.Read("Added"), "new");
+    CHECK(Contains(plugin.Bytes(), Utf16File(L"Plain=caf\x00e9 \x0436 \x0416 \x4e2d!\r\n").substr(2)));
+    plugin.Register();
+    CHECK_STR(plugin.Read("Plain"), text + "!");
+}
+
+// In any other ini a Config tab save stores the text in the code page: a value
+// shown and added to keeps its bytes, here and after the next launch.
+static void Test_ConfigTabSaveKeepsBytes()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_tab");
+    plugin.Put("[Text]\r\nPlain=old\r\nUtf8=caf\xc3\xa9\r\nAnsi=caf\xe9\r\n");
+    plugin.Register();
+
+    plugin.Save("Plain", "d\xc3\xa9j\xc3\xa0");
+    plugin.Save("Utf8", (Shown(plugin, "Utf8") + "!").c_str());
+    plugin.Save("Ansi", (Shown(plugin, "Ansi") + "!").c_str());
+    const char* const lines[] = { "Plain=d\xe9j\xe0\r\n", "Utf8=caf\xc3\xa9!\r\n",
+                                  "Ansi=caf\xe9!\r\n" };
+    for (const char* line : lines)
+        CHECK(Contains(plugin.Bytes(), line));
+    plugin.Register();
+    for (const char* line : lines)
+        CHECK(Contains(plugin.Bytes(), line));
 }
 
 // A Config tab save keeps what was typed, here and after the next launch.
@@ -672,10 +828,12 @@ static void Test_ConfigTabSaveKeepsText()
     // A long value takes more room as UTF-8 than in the file. Editing it
     // keeps all of it.
     std::string longBytes, longText;
+    std::wstring longWide;
     for (int i = 0; i < 200; ++i)
     {
         longBytes += "\xe9";
         longText += "\xc3\xa9";
+        longWide += L'\x00e9';
     }
     plugin.Put("[Text]\r\nPlain=" + longBytes + "\r\n");
     ConfigEdit::Load(plugin.name.c_str());
@@ -684,6 +842,68 @@ static void Test_ConfigTabSaveKeepsText()
     CHECK_STR(shown, longText);
     plugin.Save("Plain", (std::string(shown) + "!").c_str());
     CHECK(Contains(plugin.Bytes(), "Plain=" + longBytes + "!\r\n"));
+
+    // 255 characters of a UTF-16 ini can take more bytes than that as UTF-8.
+    plugin.Put(Utf16File(L"[Text]\r\nPlain=" + longWide + L"\r\n"));
+    CHECK_STR(Shown(plugin, "Plain"), longText);
+    plugin.Save("Plain", (Shown(plugin, "Plain") + "!").c_str());
+    CHECK(Contains(plugin.Bytes(), Utf16File(L"Plain=" + longWide + L"!\r\n").substr(2)));
+}
+
+// The Config tab and the plugin see the same text, whichever of them wrote it,
+// in both kinds of ini.
+static void Test_TabAndPluginAgree()
+{
+    const std::string untouched = "caf\xc3\xa9 \xe2\x82\xac";
+    for (const bool utf16 : { false, true })
+    {
+        if (!utf16 && !Needs1252())
+            continue;
+        printf("    %s\n", utf16 ? "utf16" : "code page");
+        const TextPlugin plugin(utf16 ? "ConfigEditText_agree16" : "ConfigEditText_agree");
+        const std::string line = utf16 ? Utf16File(L"Ansi=caf\x00e9 \x20ac\r\n").substr(2)
+                                       : std::string("Ansi=caf\xe9 \x80\r\n");
+        plugin.Put(utf16 ? Utf16File(L"[Text]\r\nPlain=old\r\nAnsi=caf\x00e9 \x20ac\r\n")
+                         : "[Text]\r\nPlain=old\r\n" + line);
+        plugin.Register();
+
+        // Typed in the tab.
+        const char* typed = "d\xc3\xa9j\xc3\xa0 \xc3\xbc";
+        plugin.Save("Plain", typed);
+        CHECK_STR(plugin.Read("Plain"), typed);
+        plugin.Register();
+        CHECK_STR(plugin.Read("Plain"), typed);
+        CHECK_STR(Shown(plugin, "Plain"), typed);
+
+        // Written by the plugin, and through the helper the settings interface
+        // sets with.
+        for (const bool byPlugin : { true, false })
+        {
+            const char* written = byPlugin ? "ma\xc3\xaetre \xc3\x9f" : "gar\xc3\xa7on \xc2\xa3";
+            CHECK(byPlugin
+                ? plugin.self.config->WriteString(&plugin.self, "Text", "Plain", written)
+                : ModLoaderLogger::WriteStringForPlugin(plugin.name.c_str(), "Text", "Plain", written));
+            char value[sizeof(ConfigEdit::Entry::value)] = {};
+            CHECK(ConfigEdit::Get(plugin.name.c_str(), "Text", "Plain", value, sizeof(value)));
+            CHECK_STR(value, written); // the open table
+            CHECK_STR(Shown(plugin, "Plain"), written); // read from the file
+
+            // Saved without a change.
+            const std::string bytes = plugin.Bytes();
+            BackdateFile(plugin.name.c_str());
+            const FILETIME before = LastWrite(plugin.name.c_str());
+            ConfigEdit::Commit(plugin.name.c_str(), "Text", "Plain");
+            CHECK(SameTime(LastWrite(plugin.name.c_str()), before));
+            CHECK(plugin.Bytes() == bytes);
+            CHECK_STR(plugin.Read("Plain"), written);
+        }
+
+        // A value nobody edited keeps its bytes through a restart.
+        plugin.Register();
+        CHECK(Contains(plugin.Bytes(), line));
+        CHECK_STR(plugin.Read("Ansi"), untouched);
+        CHECK_STR(Shown(plugin, "Ansi"), untouched);
+    }
 }
 
 // The Block toggle is a save too.
@@ -940,13 +1160,18 @@ int main()
     RunTest("LiveCommitAndNoopWrite",       Test_LiveCommitAndNoopWrite);
     RunTest("HandlerMayCallBack",           Test_HandlerMayCallBack);
     RunTest("KeybindRebindOnCommit",        Test_KeybindRebindOnCommit);
+    RunTest("KeybindSettingsReachRegistry", Test_KeybindSettingsReachTheRegistry);
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
     RunTest("CommitSeenByNextRead",         Test_CommitSeenByNextRead);
     RunTest("CommitKeepsNonAscii",          Test_CommitKeepsNonAscii);
     RunTest("ShortReadStaysWhole",          Test_ShortReadStaysWhole);
     RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
+    RunTest("ReformatBlankValues",          Test_ReformatBlankValues);
     RunTest("WriteReportsWhatItCannotStore", Test_WriteReportsWhatItCannotStore);
+    RunTest("ConfigTabKeepsUtf16Text",      Test_ConfigTabKeepsUtf16Text);
+    RunTest("ConfigTabSaveKeepsBytes",      Test_ConfigTabSaveKeepsBytes);
     RunTest("ConfigTabSaveKeepsText",       Test_ConfigTabSaveKeepsText);
+    RunTest("TabAndPluginAgree",            Test_TabAndPluginAgree);
     RunTest("BlockingSeenByNextRead",       Test_BlockingSeenByNextRead);
     RunTest("ClampedValueIsPersisted",      Test_ClampedValueIsPersisted);
     RunTest("BlockStateIgnoresCase",        Test_BlockStateIgnoresCase);

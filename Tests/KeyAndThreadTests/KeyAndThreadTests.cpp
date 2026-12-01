@@ -1331,6 +1331,424 @@ static void UELogEscapesPercent()
     UELog::g_basicLogV = nullptr;
 }
 
+// ---------------------------------------------------------------------------
+// Clearing a key setting and binding it again from the config page
+//
+// A made-up plugin with a menu key (Panel|OpenKey) and a second key
+// (Lamp|FlashKey). Its callbacks live in this program, which stands in for the
+// plugin's DLL. The calls are the ones the config page makes on a commit.
+// ---------------------------------------------------------------------------
+
+using Hooks::Input::KeybindSetting;
+
+static const char* const kLantern = "LanternPlugin";
+static const char* const kOpen    = "Panel|OpenKey";
+static const char* const kFlash   = "Lamp|FlashKey";
+
+static std::atomic<int> g_open{ 0 };
+static std::atomic<int> g_flash{ 0 };
+
+static void OnOpen(EModKey, EModKeyEvent event)
+{
+    if (event == EModKeyEvent::Pressed) ++g_open;
+}
+
+static void OnFlash(EModKey, EModKeyEvent event)
+{
+    if (event == EModKeyEvent::Pressed) ++g_flash;
+}
+
+static std::vector<KeybindSetting> OtherIs(const char* id, const char* value)
+{
+    return { { id, value } };
+}
+
+// The plugin loaded afresh, with nothing registered.
+static void ResetLantern()
+{
+    Reset();
+    Hooks::Input::ForgetModule(GetModuleHandleW(nullptr));
+    TestDoubles::pluginModule = GetModuleHandleW(nullptr);
+}
+
+static void Register(const char* name, PluginKeybindCallback callback)
+{
+    Hooks::Input::RegisterKeybindByName(name, EModKeyEvent::Pressed, callback);
+}
+
+static void Unregister(const char* name, PluginKeybindCallback callback)
+{
+    Hooks::Input::UnregisterKeybindByName(name, EModKeyEvent::Pressed, callback);
+}
+
+static void Rebind(const char* id, const char* from, const char* to,
+                   const std::vector<KeybindSetting>& others)
+{
+    Hooks::Input::UpdateKeybindByName(kLantern, id, from, to, others);
+}
+
+static bool NeedsReload(const char* id, bool blank, const std::vector<KeybindSetting>& others)
+{
+    return Hooks::Input::KeybindNeedsReload(kLantern, id, blank, others);
+}
+
+// How often each callback fires for one press of `vk`.
+struct Heard
+{
+    int open;
+    int flash;
+};
+
+static Heard Tap(int vk)
+{
+    g_open = 0;
+    g_flash = 0;
+    Press(vk);
+    Release(vk);
+    return { g_open.load(), g_flash.load() };
+}
+
+#define CHECK_HEARD(vk, wantOpen, wantFlash)                                     \
+    do {                                                                         \
+        const Heard h_ = Tap(vk);                                                \
+        CHECK(h_.open == (wantOpen));                                            \
+        CHECK(h_.flash == (wantFlash));                                          \
+    } while (0)
+
+// Every key and button once.
+static Heard TapEverything()
+{
+    g_open = 0;
+    g_flash = 0;
+    for (int vk = 1; vk < 256; ++vk)
+    {
+        Press(vk);
+        Release(vk);
+    }
+    for (const UINT msg : { WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_MOUSEWHEEL })
+        ProcessWindowMessage(msg, MAKEWPARAM(0, WHEEL_DELTA), 0);
+    return { g_open.load(), g_flash.load() };
+}
+
+static int NamedCount()
+{
+    int named = 0;
+    Hooks::Input::GetRegistrationCounts(nullptr, &named, nullptr, nullptr);
+    return named;
+}
+
+static void RebindClearedLive()
+{
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F9", OnFlash);
+    CHECK_HEARD(VK_F10, 1, 0);
+    CHECK_HEARD(VK_F9, 0, 1);
+
+    Rebind(kOpen, "F10", "", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F10, 0, 0);               // cleared: stops at once
+    CHECK_HEARD(VK_F9, 0, 1);
+    CHECK(NamedCount() == 1);                // a waiting entry is not a keybind
+    CHECK(!NeedsReload(kOpen, true, OtherIs(kFlash, "F9")));
+    CHECK(!NeedsReload(kFlash, false, OtherIs(kOpen, "")));
+
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK_HEARD(VK_F10, 0, 0);
+    CHECK_HEARD(VK_F9, 0, 1);
+    CHECK(NamedCount() == 2);
+    CHECK(!NeedsReload(kOpen, false, OtherIs(kFlash, "F9")));
+}
+
+// Both keys cleared and bound again in the other order, each to its own.
+static void RebindTwoCleared()
+{
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F9", OnFlash);
+    Rebind(kOpen, "F10", "", OtherIs(kFlash, "F9"));
+    Rebind(kFlash, "F9", "", OtherIs(kOpen, ""));
+    CHECK(!NeedsReload(kOpen, true, OtherIs(kFlash, "")));
+    CHECK(!NeedsReload(kFlash, true, OtherIs(kOpen, "")));
+    Rebind(kFlash, "", "F7", OtherIs(kOpen, ""));
+    CHECK_HEARD(VK_F7, 0, 1);
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F7"));
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK_HEARD(VK_F7, 0, 1);
+}
+
+static void StartMenuBlankSecondSet()
+{
+    ResetLantern();
+    Register("", OnOpen);
+    Register("F9", OnFlash);
+    const Heard before = TapEverything();
+    CHECK(before.open == 0);
+    CHECK(before.flash == 1);                // F9 only
+    CHECK(!NeedsReload(kOpen, true, OtherIs(kFlash, "F9")));
+    CHECK(!NeedsReload(kFlash, false, OtherIs(kOpen, "")));
+
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK_HEARD(VK_F9, 0, 1);
+    CHECK(!NeedsReload(kOpen, false, OtherIs(kFlash, "F9")));
+
+    // From here it is an ordinary key: it clears and binds like any other.
+    Rebind(kOpen, "F8", "", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F8, 0, 0);
+    Rebind(kOpen, "", "F7", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F7, 1, 0);
+}
+
+// Two registrations made blank carry no setting name: neither may be given to
+// either setting, and both settings say so.
+static void StartBothBlank()
+{
+    ResetLantern();
+    Register("", OnOpen);
+    Register("", OnFlash);
+    CHECK(NeedsReload(kOpen, true, OtherIs(kFlash, "")));
+    CHECK(NeedsReload(kFlash, true, OtherIs(kOpen, "")));
+
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, ""));
+    CHECK_HEARD(VK_F8, 0, 0);
+    CHECK(NeedsReload(kOpen, false, OtherIs(kFlash, "")));
+    CHECK(NeedsReload(kFlash, true, OtherIs(kOpen, "F8")));
+
+    Rebind(kFlash, "", "F7", OtherIs(kOpen, "F8"));
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK_HEARD(VK_F8, 0, 0);
+    CHECK(NeedsReload(kFlash, false, OtherIs(kOpen, "F8")));
+
+    // Changed again while out of step, then cleared: still not live.
+    Rebind(kOpen, "F8", "F6", OtherIs(kFlash, "F7"));
+    CHECK_HEARD(VK_F6, 0, 0);
+    CHECK(NeedsReload(kOpen, false, OtherIs(kFlash, "F7")));
+    Rebind(kOpen, "F6", "", OtherIs(kFlash, "F7"));
+    CHECK(NeedsReload(kOpen, true, OtherIs(kFlash, "F7")));
+    const Heard after = TapEverything();
+    CHECK(after.open == 0);
+    CHECK(after.flash == 0);
+
+    // The label goes with the plugin.
+    Hooks::Input::ForgetModule(GetModuleHandleW(nullptr));
+    CHECK(!NeedsReload(kFlash, false, OtherIs(kOpen, "")));
+}
+
+// The second setting registers nothing while blank, so the one blank
+// registration may be the menu's. It is not handed to the second setting.
+static void BlankNotGivenToAnotherSetting()
+{
+    ResetLantern();
+    Register("", OnOpen);
+    Rebind(kFlash, "", "F7", OtherIs(kOpen, ""));
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK(NeedsReload(kFlash, false, OtherIs(kOpen, "")));
+    CHECK(NeedsReload(kOpen, true, OtherIs(kFlash, "F7")));
+}
+
+// A plugin that bound the blank callback to a fixed key of its own: that
+// blank is no longer given to a setting.
+static void BlankUsedByThePlugin()
+{
+    ResetLantern();
+    Register("", OnOpen);
+    Register("F6", OnOpen);
+    Rebind(kFlash, "", "F7", OtherIs(kOpen, "F6"));
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK_HEARD(VK_F6, 1, 0);
+}
+
+static void WaitingEntriesNeverFire()
+{
+    ResetLantern();
+    Register("", OnOpen);                    // registered blank
+    Register("F9", OnFlash);
+    Rebind(kFlash, "F9", "", OtherIs(kOpen, ""));   // cleared
+    CHECK(NamedCount() == 0);
+
+    const Heard heard = TapEverything();
+    CHECK(heard.open == 0);
+    CHECK(heard.flash == 0);
+
+    // A waiting entry has no key; a dispatch for no key must not find it.
+    Hooks::Input::DispatchCombo(EModKey::Unknown, EModKeyMod_None, EModKeyEvent::Pressed);
+    Hooks::Input::Dispatch(EModKey::Unknown, EModKeyMod_None, EModKeyEvent::Pressed);
+    CHECK(g_open.load() == 0);
+    CHECK(g_flash.load() == 0);
+}
+
+static void ClearsThenUnregisters()
+{
+    // By the blank value the setting holds at shutdown.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Rebind(kOpen, "F10", "", {});
+    Unregister("", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 0, 0);
+    CHECK(!NeedsReload(kOpen, false, {}));
+
+    // By the name it was registered with.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Rebind(kOpen, "F10", "", {});
+    Unregister("F10", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 0, 0);
+
+    // A blank registration taken back before it was ever given a key.
+    ResetLantern();
+    Register("", OnOpen);
+    Unregister("", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 0, 0);
+    CHECK(!NeedsReload(kOpen, false, {}));
+}
+
+// A plugin that moves its own binding when told of the change, which happens
+// before the config page's commit reaches the registry. One press, one call.
+// A plugin with its own key picker binds the new key and, having registered
+// blank, has no old name to unregister.
+static void OwnBindAfterBlankClaimReplacesIt()
+{
+    ResetLantern();
+    Register("", OnFlash);
+    Rebind(kFlash, "", "F7", {});
+    CHECK_HEARD(VK_F7, 0, 1);
+    Register("F6", OnFlash);
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK_HEARD(VK_F6, 0, 1);
+    CHECK(NamedCount() == 1);
+
+    // The same key the page gave it: still one, now under a name it knows.
+    ResetLantern();
+    Register("", OnFlash);
+    Rebind(kFlash, "", "F7", {});
+    Register("F7", OnFlash);
+    CHECK_HEARD(VK_F7, 0, 1);
+    CHECK(NamedCount() == 1);
+    Unregister("F7", OnFlash);
+    CHECK(NamedCount() == 0);
+
+    // Another callback's claimed key stays.
+    ResetLantern();
+    Register("", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    Register("F6", OnFlash);
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK_HEARD(VK_F6, 0, 1);
+}
+
+static void SelfHandlingPluginFiresOnce()
+{
+    // Unregisters the old name and registers the new one, blank included.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Unregister("F10", OnOpen);
+    Register("", OnOpen);
+    Rebind(kOpen, "F10", "", {});
+    CHECK_HEARD(VK_F10, 0, 0);
+    Unregister("", OnOpen);
+    Register("F8", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK(NamedCount() == 1);
+    CHECK(!NeedsReload(kOpen, false, {}));
+
+    // Leaves a blank name alone: nothing to unregister, nothing registered.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Unregister("F10", OnOpen);
+    Rebind(kOpen, "F10", "", {});
+    Register("F8", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK(NamedCount() == 1);
+    CHECK(!NeedsReload(kOpen, false, {}));
+
+    // The loader parked the entry; the plugin binds the new key itself.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Rebind(kOpen, "F10", "", {});
+    Register("F8", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK(NamedCount() == 1);
+
+    // Started blank, and binds the new key itself without unregistering.
+    ResetLantern();
+    Register("", OnOpen);
+    Register("F8", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK(NamedCount() == 1);
+    CHECK(!NeedsReload(kOpen, false, {}));
+
+    // Adds the new key and keeps the old registration.
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F8", OnOpen);
+    Rebind(kOpen, "F10", "F8", {});
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK_HEARD(VK_F10, 0, 0);
+    CHECK(NamedCount() == 1);
+}
+
+// Two settings on one key: clearing one cannot tell its registration from the
+// other's, so neither moves and only the changed one says it is out of step.
+static void SharedKeyIsNotGuessed()
+{
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F10", OnFlash);
+    Rebind(kOpen, "F10", "", OtherIs(kFlash, "F10"));
+    CHECK_HEARD(VK_F10, 1, 1);
+    CHECK(NeedsReload(kOpen, true, OtherIs(kFlash, "F10")));
+    CHECK(!NeedsReload(kFlash, false, OtherIs(kOpen, "")));
+
+    Rebind(kOpen, "", "F8", OtherIs(kFlash, "F10"));
+    CHECK_HEARD(VK_F8, 0, 0);
+    CHECK_HEARD(VK_F10, 1, 1);
+    CHECK(NeedsReload(kOpen, false, OtherIs(kFlash, "F10")));
+
+    // Back on the key both are still bound to: nothing waits for a reload.
+    Rebind(kOpen, "F8", "F10", OtherIs(kFlash, "F10"));
+    CHECK(!NeedsReload(kOpen, false, OtherIs(kFlash, "F10")));
+}
+
+static void NonBlankRebindMovesAtOnce()
+{
+    ResetLantern();
+    Register("F10", OnOpen);
+    Register("F9", OnFlash);
+    Rebind(kOpen, "F10", "Ctrl+F8", OtherIs(kFlash, "F9"));
+    CHECK_HEARD(VK_F10, 0, 0);
+    SetKeyDown(VK_LCONTROL, true);
+    CHECK_HEARD(VK_F8, 1, 0);
+    SetKeyDown(VK_LCONTROL, false);
+    CHECK_HEARD(VK_F9, 0, 1);
+
+    // The plugin still unregisters by the name it first used.
+    Unregister("F10", OnOpen);
+    CHECK(NamedCount() == 1);
+}
+
+// A key cleared while its press is being dispatched does not fire.
+static void OnOpenClearsBoth(EModKey, EModKeyEvent)
+{
+    ++g_open;
+    Rebind(kOpen, "F9", "", {});
+}
+
+static void ClearedDuringDispatch()
+{
+    ResetLantern();
+    Register("F9", OnOpenClearsBoth);
+    Register("F9", OnFlash);
+    CHECK_HEARD(VK_F9, 1, 0);
+}
+
 int main()
 {
     RunTest("IsGameThread: false on every thread before the first tick", GameThreadBeforeFirstTick);
@@ -1382,6 +1800,19 @@ int main()
     RunTest("UIState: menu bits stay set while a screen closes", UIStateMenuBits);
     RunTest("UIState: build menu open needs the cursor flag", UIStateBuildMenuOpen);
     RunTest("UIState: a throwing callback does not stop the rest", UIStateThrowingCallback);
+    RunTest("Rebind: a cleared key stops at once and binds again live", RebindClearedLive);
+    RunTest("Rebind: two cleared keys each get their own back", RebindTwoCleared);
+    RunTest("Rebind: started with the menu key blank, second key set", StartMenuBlankSecondSet);
+    RunTest("Rebind: started with both keys blank", StartBothBlank);
+    RunTest("Rebind: a blank registration is not given to another setting", BlankNotGivenToAnotherSetting);
+    RunTest("Rebind: a blank the plugin used itself is not given away", BlankUsedByThePlugin);
+    RunTest("Rebind: waiting entries never fire", WaitingEntriesNeverFire);
+    RunTest("Rebind: unregister takes a waiting entry", ClearsThenUnregisters);
+    RunTest("Rebind: a plugin that rebinds itself fires once", SelfHandlingPluginFiresOnce);
+    RunTest("Rebind: a plugin's own bind replaces a claimed one", OwnBindAfterBlankClaimReplacesIt);
+    RunTest("Rebind: two settings on one key are not guessed apart", SharedKeyIsNotGuessed);
+    RunTest("Rebind: a set key still moves at once", NonBlankRebindMovesAtOnce);
+    RunTest("Rebind: a key cleared during its dispatch does not fire", ClearedDuringDispatch);
     // Last: DisableMenuRead lasts for the process.
     RunTest("UIState: DisableMenuRead stops the menu read", UIStateMenuReadDisabled);
 

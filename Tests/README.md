@@ -120,10 +120,14 @@ It compiles the loader's own `config/config_edit.cpp`, `config/config_manager.cp
 plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 
 - Registering a schema over an ini that is plain ASCII, UTF-8 bytes, code page bytes, both, or
-  UTF-16 changes no value the plugin reads and no value's bytes.
-- `WriteStringForPlugin` returns false and leaves the file alone for a value it cannot store as given.
-  A Config tab save keeps characters the code page lacks as the bytes typed. Cases that depend on the
-  system code page run on 1252 and print that they are skipped elsewhere.
+  UTF-16 changes no value the plugin reads and no value's bytes. An empty value stays empty for
+  a text or keybind setting; every other type gets its default back.
+- A plugin's `WriteString`, and `WriteStringForPlugin` under it, return false and leave the file
+  alone for a value they cannot store as given.
+- Text saved from the Config tab is what the plugin's `ReadString` returns, and a value a plugin
+  writes shows in the tab as the same text, in a UTF-16 ini and in a code page one. A Config tab
+  save keeps characters the code page lacks as the bytes typed. Cases that depend on the system
+  code page run on 1252 and print that they are skipped elsewhere.
 - `SetLive` changes the value and notifies without touching the file; `Commit` writes it; a second
   `Commit` with nothing changed does not rewrite the file.
 - A handler that answers a change by calling `SetLive` again (a clamp) does not deadlock.

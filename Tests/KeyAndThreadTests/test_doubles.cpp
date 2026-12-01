@@ -18,6 +18,7 @@ namespace TestDoubles
     std::atomic<bool> gameTextFocused{ false };
     std::atomic<bool> imguiTextActive{ false };
     std::atomic<long> gameTextChecks{ 0 };
+    std::atomic<HMODULE> pluginModule{ nullptr };
 
     void SetKeyDown(int vk, bool down)
     {
@@ -63,10 +64,10 @@ namespace Hooks::TextInputFocus
     }
 }
 
-// UpdateKeybindByName resolves a plugin through here; no test rebinds.
+// The keybind registry resolves a plugin through here.
 namespace PluginManager
 {
-    HMODULE GetPluginModule(const char*) { return nullptr; }
+    HMODULE GetPluginModule(const char*) { return TestDoubles::pluginModule.load(); }
 }
 
 namespace ModLoaderLogger

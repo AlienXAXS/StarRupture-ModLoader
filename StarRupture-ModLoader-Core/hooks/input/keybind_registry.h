@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../plugins/plugin_interface.h"
+#include <string>
 #include <vector>
 #include <utility>
 
@@ -33,11 +34,31 @@ namespace Hooks::Input
 	void RegisterKeybindByName(const char* combo, EModKeyEvent event, PluginKeybindCallback callback);
 	void UnregisterKeybindByName(const char* combo, EModKeyEvent event, PluginKeybindCallback callback);
 
+	// One of a plugin's Keybind config entries: "section|key" and its value.
+	struct KeybindSetting
+	{
+		std::string id;
+		std::string value;
+	};
+
 	// Called by the config UI when a Keybind config entry changes value.
 	// Finds the by-name registrations whose stored combo matches oldCombo AND
 	// whose callback lives in pluginName's DLL, and re-registers them with
 	// newCombo in-place. Other plugins on the same combo are left alone.
-	void UpdateKeybindByName(const char* pluginName, const char* oldCombo, const char* newCombo);
+	//
+	// A blank value is a cleared key. The registrations of a cleared entry stay,
+	// waiting: they fire for nothing until the entry gets a key again. The same
+	// goes for a name registered blank. `otherSettings` are the plugin's other
+	// Keybind entries, which say whose a registration can be. Where that cannot
+	// be told, nothing is moved and KeybindNeedsReload says so.
+	void UpdateKeybindByName(const char* pluginName, const char* settingId,
+	                         const char* oldCombo, const char* newCombo,
+	                         const std::vector<KeybindSetting>& otherSettings);
+
+	// True while a new value of this Keybind entry (`blank`: its value is blank
+	// now) applies only after the plugin is loaded again. No file I/O.
+	bool KeybindNeedsReload(const char* pluginName, const char* settingId, bool blank,
+	                        const std::vector<KeybindSetting>& otherSettings);
 
 	// --- Advanced combo registration (v28) ---
 	// Register by enum + modifier mask; callback receives the mods at fire time.
