@@ -392,8 +392,6 @@ namespace PluginManager
 	};
 
 	std::vector<std::unique_ptr<LoadedPlugin>> g_loadedPlugins;
-	// Records dropped from the list while their DLL stayed mapped.
-	static std::vector<std::unique_ptr<LoadedPlugin>> g_stuckRecords;
 	static CRITICAL_SECTION g_pluginLock;
 	static bool g_managerInitialized = false;
 	static bool   g_startupComplete    = false;
@@ -435,11 +433,11 @@ namespace PluginManager
 	// still uses a record. Only read or written with g_pluginLock held.
 	static int g_recordsInUse = 0;
 
-	// The one way a plugin DLL is freed. listed is the plugin's self if its DLL
-	// was given to PluginDllLoaded, else null. It leaves that list after
-	// whileIdle, just before the free, with no plugin call running or able to
-	// start. False: the DLL stays mapped (PluginCallGate::FreeWhenIdle), and
-	// listed.
+	// The one way a plugin DLL is freed. listed is the self it may have been
+	// given to PluginDllLoaded with, or null if it never was. It leaves that
+	// list after whileIdle, just before the free, with no plugin call running or
+	// able to start. False: the DLL stays mapped (PluginCallGate::FreeWhenIdle),
+	// and still listed if it was.
 	static bool FreePluginDll(HMODULE module, const IPluginSelf* listed, const char* name, DWORD waitMs,
 	                          const std::function<void()>& whileIdle = {})
 	{
@@ -455,8 +453,8 @@ namespace PluginManager
 	// Frees a DLL that never became a running plugin. Its DllMain has run, so
 	// another plugin may already have found it by name and be calling it.
 	// listed as above. lockHeld: this thread holds g_pluginLock (once); it is
-	// released for the wait. False: it stays mapped.
-	static bool FreeRefused(HMODULE module, const IPluginSelf* listed, const std::wstring& path, bool lockHeld)
+	// released for the wait.
+	static void FreeRefused(HMODULE module, const IPluginSelf* listed, const std::wstring& path, bool lockHeld)
 	{
 		const std::string name = BaseFileNameA(path);
 		if (lockHeld)
@@ -477,7 +475,6 @@ namespace PluginManager
 			EnterCriticalSection(&g_pluginLock);
 			--g_recordsInUse;
 		}
-		return freed;
 	}
 
 	// A record with no code, its plugin turned off or uninstalled. A
@@ -509,8 +506,6 @@ namespace PluginManager
 	{
 		rec.self.name = rec.cachedName.c_str();
 		rec.self.version = rec.cachedVersion.c_str();
-		if (rec.hModule)
-			ModLoaderLogger::PluginDllLoaded(&rec.self, rec.hModule);
 	}
 
 	// Why a DLL did not come up, so ScanForNewPlugins can say so. Most failures
@@ -1164,6 +1159,8 @@ namespace PluginManager
 	// Caller must hold g_pluginLock. Returns true if the plugin is now initialized.
 	static bool InitPluginRecord(LoadedPlugin& plugin)
 	{
+		// Listed from before the DLL is first handed self.
+		ModLoaderLogger::PluginDllLoaded(&plugin.self, plugin.hModule);
 		plugin.self.logger  = ModLoaderLogger::GetPluginLogger();
 		plugin.self.config  = ModLoaderLogger::GetPluginConfig();
 		plugin.self.hooks   = nullptr;   // populated below, after the scan phase
@@ -2579,10 +2576,7 @@ namespace PluginManager
 						BaseFileNameA(nameHolder->fileName) + "). Remove or rename one of the two files.";
 					outResults->push_back(std::move(r));
 				}
-				// A DLL that stays mapped stays listed, by the address of its
-				// name, which no later record may get.
-				if (!FreeRefused(added.hModule, &added.self, path, true))
-					g_stuckRecords.push_back(std::move(g_loadedPlugins.back()));
+				FreeRefused(added.hModule, nullptr, path, true);
 				g_loadedPlugins.pop_back();
 				continue;
 			}

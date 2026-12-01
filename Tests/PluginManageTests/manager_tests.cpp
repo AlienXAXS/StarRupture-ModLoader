@@ -804,9 +804,19 @@ namespace
 		Expect(after == "Own ", "duplicate refusal: the running plugin still has its schema, got " + after);
 	}
 
-	// A plugin call that does not return keeps each refused DLL mapped.
+	// A plugin call that does not return keeps each refused DLL mapped. The
+	// running A declared its schema as in DuplicateRefused.
 	void RefusedWhileBusy()
 	{
+		ConfigAdmin::Source* const source = RegisteredSettingsSource();
+		if (!source)
+		{
+			Expect(false, "refused during a call: the manager gave a source");
+			return;
+		}
+		const ConfigEntry entry{ "General", "Own", ConfigValueType::Integer, "1", "", 0.0f, 0.0f };
+		const auto schema = std::make_unique<ConfigSchema>(ConfigSchema{ &entry, 1 });
+		DeclareSchema("A", schema.get());
 		RefuseHookScans();
 		Expect(PutPlugin(L"A~new.dll") && PutPlugin(L"B.dll"), "a second A and a B");
 		{
@@ -814,8 +824,10 @@ namespace
 			ScanForNewPlugins();
 		}
 		Expect(Count("attach A") == 2 && Count("detach A") == 0, "refused during a call: the second A stays mapped");
-		Expect(ListedAs("A") == 2, "refused during a call: a duplicate that stays mapped stays listed, got " +
+		Expect(ListedAs("A") == 1, "refused during a call: a duplicate that stays mapped is not listed, got " +
 			std::to_string(ListedAs("A")));
+		const std::string kept = KeysOfA(source->Running());
+		Expect(kept == "Own ", "refused during a call: the running plugin still has its schema, got " + kept);
 		Expect(Count("attach B") == 1 && Count("detach B") == 0 && Count("init B") == 0,
 			"refused during a call: B is refused by its hook scan and stays mapped");
 		Expect(ListedAs("B") == 1, "refused during a call: a hook scan refusal that stays mapped stays listed, got " +
