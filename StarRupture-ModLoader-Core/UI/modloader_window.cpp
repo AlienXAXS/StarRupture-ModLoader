@@ -3026,10 +3026,6 @@ namespace UI::ModLoaderWindow
 
     void Render(IModLoaderImGui* imgui)
     {
-        // The tabs read plugin info and config schemas, which live in plugin
-        // DLLs, so no DLL is freed while this draws.
-        const PluginCallGate::Scope gate;   // before plugin info or a schema is read
-
         // Before the early return below: a README page ends here when it was not
         // drawn last frame (another tab, the window closed or collapsed).
         UI::ReadmeView::BeginFrame();
@@ -3049,6 +3045,10 @@ namespace UI::ModLoaderWindow
             Toggle(); // s_isOpen is true here (guarded above), so this closes it -- same path the open/close keybind uses
             return;
         }
+
+        // The tabs read plugin info and config schemas, which live in plugin
+        // DLLs, so no DLL is freed while this draws.
+        const PluginCallGate::Scope gate;   // before plugin info or a schema is read
 
         ImGuiIO& io = ImGui::GetIO();
         ImGui::SetNextWindowSize(ImVec2(860, 640), ImGuiCond_FirstUseEver);
