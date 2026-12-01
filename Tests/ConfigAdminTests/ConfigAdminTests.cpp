@@ -1,12 +1,27 @@
-// Setting tag and value check tests. See Tests/README.md.
+// Setting tag, value check and settings interface tests. See Tests/README.md.
 //
 // A console program: no game, no plugin DLLs. It compiles the loader's own
-// config_value_check.cpp and config_edit.cpp. Every setting here is made up.
+// config sources; only the list of running plugins, the log and the thread
+// check are stood in for. Every plugin, setting and value here is made up.
 
+#include "config/config_admin.h"
+#include "config/config_manager.h"
+#include "config/config_notify.h"
 #include "config/config_value_check.h"
+#include "hooks/hook_broker.h"
+#include "logging/logger.h"
+#include "plugins/plugin_manager.h"
+#include "utils/game_thread_dispatch.h"
 
+#include <cstdarg>
 #include <cstdio>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 static int g_checks = 0;
 static int g_failed = 0;
@@ -175,16 +190,559 @@ static void Test_ChoiceAndString()
     const ConfigEntry text = Entry(ConfigValueType::String);
     CHECK(Stored(text, "") == "");
     CHECK(Stored(text, "a|b\\c") == "a|b\\c");
-    CHECK(Stored(text, std::string(1023, 'a').c_str()) == std::string(1023, 'a'));
-    CHECK(Stored(text, std::string(1024, 'a').c_str()) == "<refused>");
+    CHECK(Stored(text, std::string(767, 'a').c_str()) == std::string(767, 'a'));
+    CHECK(Stored(text, std::string(768, 'a').c_str()) == "<refused>");
 
     CHECK(Stored(text, nullptr) == "<refused>");
     CHECK(Stored(Entry(ConfigValueType::Keybind), "F5") == "<refused>");
     CHECK(Stored(Entry(ConfigValueType::Hidden), "x") == "<refused>");
 }
 
+// ---------------------------------------------------------------------------
+// The settings interface, over a made-up source and the real config reader,
+// writer and change callbacks. The inis are the test's own, under
+// build\tests\ModLoader\Plugins\config.
+// ---------------------------------------------------------------------------
+
+static bool g_onGameThread = true;
+static std::vector<std::wstring> g_log;   // every line the loader logs: level, space, text
+
+static void Record(wchar_t level, const wchar_t* format, va_list args)
+{
+    wchar_t text[2048];
+    _vsnwprintf_s(text, _TRUNCATE, format, args);
+    g_log.push_back(std::wstring(1, level) + L" " + text);
+}
+
+#define LOG_DOUBLE(name, level)                                                  \
+    void name(const wchar_t* format, ...)                                        \
+    {                                                                            \
+        va_list args;                                                            \
+        va_start(args, format);                                                  \
+        Record(level, format, args);                                             \
+        va_end(args);                                                            \
+    }
+
+namespace ModLoaderLogger
+{
+    LOG_DOUBLE(LogTrace, L'T')
+    LOG_DOUBLE(LogDebug, L'D')
+    LOG_DOUBLE(LogInfo, L'I')
+    LOG_DOUBLE(LogWarn, L'W')
+    LOG_DOUBLE(LogError, L'E')
+}
+
+namespace GameThreadDispatch { bool IsGameThread() { return g_onGameThread; } }
+namespace Hooks::Broker { size_t RetireModule(HMODULE, size_t) { return 0; } }
+
+static std::deque<IPluginSelf> g_selves;
+
+// A plugin that is running, as its own calls and the change callbacks see it.
+static const IPluginSelf* SelfFor(const char* literalName)
+{
+    IPluginSelf self = {};
+    self.name = literalName;
+    self.config = ModLoaderLogger::GetPluginConfig();
+    g_selves.push_back(self);
+    return &g_selves.back();
+}
+
+namespace PluginManager
+{
+    const IPluginSelf* GetSelfForPlugin(const char* pluginName)
+    {
+        for (const IPluginSelf& self : g_selves)
+            if (pluginName && _stricmp(self.name, pluginName) == 0)
+                return &self;
+        return nullptr;
+    }
+}
+
+struct FakeSource : ConfigAdmin::Source
+{
+    bool ready = true;
+    std::vector<ConfigAdmin::Plugin> plugins;
+    bool Ready() override { return ready; }
+    std::vector<ConfigAdmin::Plugin> Running() override { return plugins; }
+};
+
+static FakeSource g_source;
+static const IPluginSelf* g_caller;
+
+static ConfigAdmin::Setting S(const char* section, const char* key, ConfigValueType type, const char* def = "",
+                              const char* description = "A setting", float rangeMin = 0.0f, float rangeMax = 0.0f)
+{
+    return { section, key, type, def, description, rangeMin, rangeMax };
+}
+
+static std::wstring IniFile(const char* plugin)
+{
+    return std::wstring(ModLoaderLogger::GetConfigDirectory()) + L"\\" +
+        std::wstring(plugin, plugin + strlen(plugin)) + L".ini";
+}
+
+// Each test uses its own plugin names, so no value cached for one reaches another.
+static void NewIni(const char* plugin, const std::string& bytes)
+{
+    SetFileAttributesW(IniFile(plugin).c_str(), FILE_ATTRIBUTE_NORMAL);
+    std::ofstream out(IniFile(plugin), std::ios::binary | std::ios::trunc);
+    out << bytes;
+}
+
+static std::string FileBytes(const char* plugin)
+{
+    std::ifstream in(IniFile(plugin), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+static std::string List()
+{
+    IPluginConfigAdmin* admin = ConfigAdmin::Table();
+    const int length = admin->ListSettings(nullptr, 0);
+    if (length < 0)
+        return "<code " + std::to_string(length) + ">";
+    std::string text(length + 1, '#');
+    CHECK(admin->ListSettings(text.data(), text.size()) == length);
+    CHECK(text[length] == '\0');
+    text.resize(length);
+    return text;
+}
+
+static std::string Got(const char* plugin, const char* section, const char* key)
+{
+    char value[4096];
+    const int result = ConfigAdmin::Table()->GetSetting(plugin, section, key, value, sizeof(value));
+    return result < 0 ? "<code " + std::to_string(result) + ">" : std::string(value);
+}
+
+static int Set(const char* plugin, const char* section, const char* key, const char* value, unsigned flags = 0)
+{
+    return ConfigAdmin::Table()->SetSetting(g_caller, plugin, section, key, value, flags);
+}
+
+static std::string OwnRead(const IPluginSelf* self, const char* section, const char* key, const char* def)
+{
+    char value[4096] = "<unread>";
+    self->config->ReadString(self, section, key, value, sizeof(value), def);
+    return value;
+}
+
+static std::vector<std::string> g_heard;
+static void Heard(const char* section, const char* key, const char* value)
+{
+    g_heard.push_back(std::string(section) + "." + key + "=" + value);
+}
+
+static size_t LinesStarting(const wchar_t* start)
+{
+    size_t count = 0;
+    for (const std::wstring& line : g_log)
+        if (line.rfind(start, 0) == 0)
+            ++count;
+    return count;
+}
+
+static bool Logged(const wchar_t* part)
+{
+    for (const std::wstring& line : g_log)
+        if (line.find(part) != std::wstring::npos)
+            return true;
+    return false;
+}
+
+static void Test_NotReady()
+{
+    const auto answersNotReady = []
+    {
+        CHECK(ConfigAdmin::Table()->ListSettings(nullptr, 0) == PLUGIN_CONFIG_ADMIN_NOT_READY);
+        CHECK(Got("Early", "Sec", "Value") == "<code -1>");
+        CHECK(Set("Early", "Sec", "Value", "1") == PLUGIN_CONFIG_ADMIN_NOT_READY);
+        CHECK(Set("Early", "Sec", "Value", "1", PLUGIN_CONFIG_SET_CHECK_ONLY) == PLUGIN_CONFIG_ADMIN_NOT_READY);
+    };
+
+    NewIni("Early", "");
+    answersNotReady();   // no source yet
+    g_source.ready = false;
+    g_source.plugins = { { "Early", "1.0", { S("Sec", "Value", ConfigValueType::String) } } };
+    ConfigAdmin::SetSource(&g_source);
+    answersNotReady();   // plugins not started
+    g_source.ready = true;
+    CHECK(Got("Early", "Sec", "Value") == "");
+}
+
+static void Test_WrongThread()
+{
+    g_source.plugins = { { "ThreadA", "1.0", { S("Sec", "Value", ConfigValueType::String) } } };
+    NewIni("ThreadA", "[Sec]\r\nValue=old\r\n");
+    const IPluginSelf* other = SelfFor("OtherCaller");
+    IPluginConfigAdmin* admin = ConfigAdmin::Table();
+    g_log.clear();
+    g_onGameThread = false;
+
+    CHECK(admin->ListSettings(nullptr, 0) == PLUGIN_CONFIG_ADMIN_WRONG_THREAD);
+    CHECK(admin->ListSettings(nullptr, 0) == PLUGIN_CONFIG_ADMIN_WRONG_THREAD);
+    CHECK(LinesStarting(L"W ") == 1);
+
+    CHECK(Got("ThreadA", "Sec", "Value") == "<code -7>");
+    CHECK(Got("ThreadA", "Sec", "Other") == "<code -7>");
+    CHECK(LinesStarting(L"W ") == 2);
+    CHECK(Got("ThreadB", "Sec", "Value") == "<code -7>");
+    CHECK(LinesStarting(L"W ") == 3);
+
+    CHECK(Set("ThreadA", "Sec", "Value", "zzmark-thread") == PLUGIN_CONFIG_ADMIN_WRONG_THREAD);
+    CHECK(Set("ThreadB", "Sec", "Value", "zzmark-thread", PLUGIN_CONFIG_SET_CHECK_ONLY) ==
+          PLUGIN_CONFIG_ADMIN_WRONG_THREAD);
+    CHECK(LinesStarting(L"W ") == 4);
+    CHECK(admin->SetSetting(other, "ThreadA", "Sec", "Value", "new", 0) == PLUGIN_CONFIG_ADMIN_WRONG_THREAD);
+    CHECK(LinesStarting(L"W ") == 5);
+
+    g_onGameThread = true;
+    CHECK(!Logged(L"zzmark"));
+    CHECK(FileBytes("ThreadA") == "[Sec]\r\nValue=old\r\n");
+}
+
+static void Test_List()
+{
+    // Given out of order: sorting by name without regard to case puts betaList first.
+    g_source.plugins =
+    {
+        { "GammaList", "2\t0\\", {
+            S("S\\ec", "K\tey", ConfigValueType::String, "de\r\nf\\", "Desc\twith\\slash\nline| x"),
+            S("Main", "Pick", ConfigValueType::Choice, "a\\b", "Pick|a\\b|c\td") } },
+        { "betaList", "1.2.0", {
+            S("Main", "Zoom", ConfigValueType::Float, "1.5", "Zoom level", 0.5f, 4.0f),
+            S("Main", "Count", ConfigValueType::Integer, "3", "[restart] How many"),
+            S("Main", "Mode", ConfigValueType::Choice, "Slow", "[restart] Mode| Slow |Fast"),
+            S("Main", "Unseen", ConfigValueType::Hidden, "x"),
+            S("Keys", "Open", ConfigValueType::Keybind, "F5", "Opens it"),
+            S("Auth", "AdminPassword", ConfigValueType::String, "madeup-default", "The phrase"),
+            S("Auth", "Extra", ConfigValueType::String, "", "[secret] More"),
+            S("Auth", "SignKey", ConfigValueType::String, "", "Signs"),
+            S("Main", "Flag", ConfigValueType::Boolean, "0", "[restart] On|ignored", 0.0f, 1.0f) } },
+    };
+    NewIni("betaList", "[Main]\r\nZoom=2.000000\r\n[Auth]\r\nAdminPassword=madeup-phrase\r\nSignKey=madeup-sign\r\n");
+    NewIni("GammaList", "[S\\ec]\r\nK\tey=a\\b\tc\r\n");
+    g_log.clear();
+
+    const std::string listed = List();
+    // AdminPassword's default is shown as the schema has it; its value never is.
+    const std::string expected =
+        "format\t1\n"
+        "kind\tconfig-settings\n"
+        "plugin\tbetaList\t1.2.0\n"
+        "setting\tbetaList\tMain\tZoom\tfloat\t-\t0.5\t4\t1.5\t2.000000\t-\tZoom level\n"
+        "setting\tbetaList\tMain\tCount\tinteger\trestart\t-\t-\t3\t3\t-\tHow many\n"
+        "setting\tbetaList\tMain\tMode\tchoice\trestart\t-\t-\tSlow\tSlow\tSlow|Fast\tMode\n"
+        "setting\tbetaList\tKeys\tOpen\tkeybind\treadonly\t-\t-\tF5\tF5\t-\tOpens it\n"
+        "setting\tbetaList\tAuth\tAdminPassword\tstring\tsecret,hasvalue\t-\t-\tmadeup-default\t\t-\tThe phrase\n"
+        "setting\tbetaList\tAuth\tExtra\tstring\tsecret\t-\t-\t\t\t-\tMore\n"
+        "setting\tbetaList\tAuth\tSignKey\tstring\tsecret,hasvalue\t-\t-\t\t\t-\tSigns\n"
+        "setting\tbetaList\tMain\tFlag\tboolean\trestart\t-\t-\t0\t0\t-\tOn\n"
+        "plugin\tGammaList\t2\\t0\\\\\n"
+        "setting\tGammaList\tS\\\\ec\tK\\tey\tstring\t-\t-\t-\tde\\r\\nf\\\\\ta\\\\b\\tc\t-\tDesc\\twith\\\\slash\\nline\n"
+        "setting\tGammaList\tMain\tPick\tchoice\t-\t-\t-\ta\\\\b\ta\\\\b\ta\\\\b|c\\td\tPick\n";
+    CHECK(listed == expected);
+    if (listed != expected)
+        printf("%s", listed.c_str());
+
+    // The value itself comes back unescaped.
+    CHECK(Got("GammaList", "S\\ec", "K\tey") == "a\\b\tc");
+
+    // Cut to the buffer, still reporting the full length.
+    char cut[10];
+    memset(cut, '#', sizeof(cut));
+    CHECK(ConfigAdmin::Table()->ListSettings(cut, sizeof(cut)) == static_cast<int>(expected.size()));
+    CHECK(std::string(cut) == "format\t1\n");
+
+    CHECK(!Logged(L"madeup-phrase") && !Logged(L"madeup-sign"));
+}
+
+static void Test_Get()
+{
+    g_source.plugins = { { "GetOne", "1.0", {
+        S("Sec", "Plain", ConfigValueType::String, "d"),
+        S("Sec", "Quoted", ConfigValueType::String, "d"),
+        S("Sec", "Padded", ConfigValueType::String, "d"),
+        S("Sec", "Accent", ConfigValueType::String, "d"),
+        S("Sec", "Long", ConfigValueType::String, "d"),
+        S("Sec", "Absent", ConfigValueType::String, "dflt"),
+        S("Sec", "LoginToken", ConfigValueType::String, "d") } } };
+    const std::string longValue(900, 'x');
+    // Accent is one byte of the system code page: the cases assume 1252.
+    NewIni("GetOne", "[Sec]\r\nPlain=hello\r\nQuoted=\"  spaced  \"\r\nPadded=   x y   \r\nAccent=caf\xE9\r\n"
+                     "Long='" + longValue + "'\r\nUndeclared=1\r\nLoginToken=madeup-token\r\n");
+    const IPluginSelf* owner = SelfFor("GetOne");
+
+    const std::pair<const char*, std::string> values[] =
+    {
+        { "Plain", "hello" }, { "Quoted", "  spaced  " }, { "Padded", "x y" },
+        { "Accent", "caf\xC3\xA9" }, { "Long", longValue }, { "Absent", "dflt" },
+    };
+    for (const auto& [key, value] : values)
+    {
+        CHECK(Got("GetOne", "Sec", key) == value);
+        CHECK(OwnRead(owner, "Sec", key, key == std::string("Absent") ? "dflt" : "d") == value);
+    }
+
+    CHECK(Got("getone", "SEC", "plain") == "hello");
+    CHECK(Got("Nobody", "Sec", "Plain") == "<code -2>");
+    CHECK(Got(nullptr, "Sec", "Plain") == "<code -2>");
+    CHECK(Got("GetOne", "Sec", "Undeclared") == "<code -3>");
+    CHECK(Got("GetOne", "Other", "Plain") == "<code -3>");
+    CHECK(Got("GetOne", nullptr, "Plain") == "<code -3>");
+    CHECK(Got("GetOne", "Sec", nullptr) == "<code -3>");
+    CHECK(Got("GetOne", "Sec", "LoginToken") == "<code -5>");
+
+    IPluginConfigAdmin* admin = ConfigAdmin::Table();
+    CHECK(admin->GetSetting("GetOne", "Sec", "Plain", nullptr, 0) == 5);
+    char cut[3] = { '#', '#', '#' };
+    CHECK(admin->GetSetting("GetOne", "Sec", "Plain", cut, sizeof(cut)) == 5);
+    CHECK(std::string(cut) == "he");
+}
+
+static void Test_ReadsLeaveTheCacheAlone()
+{
+    g_source.plugins = { { "NoCache", "1.0", {
+        S("Sec", "A", ConfigValueType::Integer, "7"), S("Sec", "B", ConfigValueType::Integer, "7"),
+        S("Sec", "C", ConfigValueType::Integer, "7"), S("Sec", "D", ConfigValueType::Integer, "7") } } };
+    NewIni("NoCache", "[Sec]\r\n");
+    const IPluginSelf* owner = SelfFor("NoCache");
+
+    // The schema default is the answer, but not what the owner reads next.
+    CHECK(Got("NoCache", "Sec", "A") == "7");
+    CHECK(OwnRead(owner, "Sec", "A", "own") == "own");
+    CHECK(List().find("\tB\tinteger\t-\t-\t-\t7\t7\t") != std::string::npos);
+    CHECK(OwnRead(owner, "Sec", "B", "own") == "own");
+    CHECK(Set("NoCache", "Sec", "C", "7") == 1);
+    CHECK(Set("NoCache", "Sec", "C", "8", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(OwnRead(owner, "Sec", "C", "own") == "own");
+
+    // And what the owner has read already is what it goes on getting.
+    CHECK(OwnRead(owner, "Sec", "D", "mine") == "mine");
+    CHECK(Got("NoCache", "Sec", "D") == "mine");
+}
+
+static void Test_Set()
+{
+    g_source.plugins = { { "SetOne", "1.0", {
+        S("Sec", "Int", ConfigValueType::Integer, "0", "A number", 0.0f, 10.0f),
+        S("Sec", "Float", ConfigValueType::Float, "0"),
+        S("Sec", "Bool", ConfigValueType::Boolean, "0"),
+        S("Sec", "Choice", ConfigValueType::Choice, "Slow", "Mode|Slow|Fast"),
+        S("Sec", "Digits", ConfigValueType::Choice, "1.0", "N|1|1.0"),
+        S("Sec", "Name", ConfigValueType::String, ""),
+        S("Sec", "Phrase", ConfigValueType::String, "", "[secret] The phrase") } } };
+    const std::string ini = "[Sec]\r\nInt=5\r\nFloat=1.5\r\nBool=1\r\nChoice=fast\r\nDigits=1.0\r\n"
+                            "Name=1.0\r\nPhrase=\r\n";
+    NewIni("SetOne", ini);
+    const IPluginSelf* owner = SelfFor("SetOne");
+    ConfigNotify::Register(owner, Heard);
+    g_heard.clear();
+    g_log.clear();
+
+    // Numbers are the same by value, everything else only as the same text.
+    for (const unsigned flags : { PLUGIN_CONFIG_SET_CHECK_ONLY, 0u })
+    {
+        CHECK(Set("SetOne", "Sec", "Int", "+005", flags) == 1);
+        CHECK(Set("SetOne", "Sec", "Float", "1.5", flags) == 1);
+        CHECK(Set("SetOne", "Sec", "Bool", "yes", flags) == 1);
+        CHECK(Set("SetOne", "Sec", "Name", "1.0", flags) == 1);
+        CHECK(Set("SetOne", "Sec", "Digits", "1.0", flags) == 1);
+    }
+    CHECK(Set("SetOne", "Sec", "Name", "1", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("SetOne", "Sec", "Digits", "1", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("SetOne", "Sec", "Choice", "FAST", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("SetOne", "Sec", "Int", "7", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+
+    // None of that wrote, told or logged anything.
+    CHECK(FileBytes("SetOne") == ini);
+    CHECK(g_heard.empty());
+    CHECK(LinesStarting(L"I [ConfigAdmin]") == 0);
+
+    CHECK(OwnRead(owner, "Sec", "Int", "") == "5");
+    CHECK(Set("setone", "SEC", "int", "7") == 0);
+    CHECK(OwnRead(owner, "Sec", "Int", "") == "7");
+    CHECK(FileBytes("SetOne").find("\r\nInt=7\r\n") != std::string::npos);
+    CHECK(g_heard == std::vector<std::string>{ "Sec.Int=7" });
+    CHECK(LinesStarting(L"I [ConfigAdmin]") == 1);
+    CHECK(LinesStarting(L"I [ConfigAdmin] TestCaller changed SetOne Sec.Int") == 1);
+
+    // The stored spelling is written and told.
+    g_heard.clear();
+    CHECK(Set("SetOne", "Sec", "Bool", "No") == 0);
+    CHECK(Set("SetOne", "Sec", "Choice", "SLOW") == 0);
+    CHECK(Set("SetOne", "Sec", "Float", "2") == 0);
+    CHECK((g_heard == std::vector<std::string>{ "Sec.Bool=0", "Sec.Choice=Slow", "Sec.Float=2.000000" }));
+    CHECK(Got("SetOne", "Sec", "Bool") == "0");
+
+    // A secret can be set but not read, and no value reaches the log.
+    CHECK(Set("SetOne", "Sec", "Name", "zzmark-name") == 0);
+    CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase") == 0);
+    CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase") == 1);
+    CHECK(OwnRead(owner, "Sec", "Phrase", "") == "zzmark-phrase");
+    CHECK(Got("SetOne", "Sec", "Phrase") == "<code -5>");
+    CHECK(LinesStarting(L"I [ConfigAdmin] TestCaller changed SetOne Sec.Phrase") == 1);
+    CHECK(!Logged(L"zzmark"));
+
+    ConfigNotify::Forget(owner);
+}
+
+// A refused value gets the same answer with and without CHECK_ONLY, and leaves
+// no trace.
+static void CheckRefused(const char* plugin, const char* section, const char* key, const char* value, int code,
+                         int line, unsigned extraFlags = 0)
+{
+    const std::string before = FileBytes(plugin);
+    const size_t heard = g_heard.size();
+    const size_t told = LinesStarting(L"I [ConfigAdmin]");
+    const int checked = Set(plugin, section, key, value, PLUGIN_CONFIG_SET_CHECK_ONLY | extraFlags);
+    const int real = Set(plugin, section, key, value, extraFlags);
+    ++g_checks;
+    if (checked != code || real != code || FileBytes(plugin) != before || g_heard.size() != heard ||
+        LinesStarting(L"I [ConfigAdmin]") != told)
+    {
+        ++g_failed;
+        printf("    FAIL %s:%d: refused with %d, checked %d, set %d\n", __FILE__, line, code, checked, real);
+    }
+}
+
+#define REFUSED(...) CheckRefused(__VA_ARGS__, __LINE__)
+
+static void Test_SetRefused()
+{
+    g_source.plugins = { { "Refuse", "1.0", {
+        S("Sec", "Int", ConfigValueType::Integer, "0", "A number", 0.0f, 10.0f),
+        S("Sec", "Name", ConfigValueType::String, ""),
+        S("Sec", "Choice", ConfigValueType::Choice, "Slow", "Mode|Slow|Fast"),
+        S("Sec", "Open", ConfigValueType::Keybind, "F5"),
+        S("Sec", "Unseen", ConfigValueType::Hidden, "x") } } };
+    NewIni("Refuse", "[Sec]\r\nInt=5\r\nName=old\r\nChoice=Slow\r\nUndeclared=1\r\n");
+    const IPluginSelf* owner = SelfFor("Refuse");
+    ConfigNotify::Register(owner, Heard);
+    g_heard.clear();
+    g_log.clear();
+
+    REFUSED("Nobody", "Sec", "Name", "new", PLUGIN_CONFIG_ADMIN_NO_PLUGIN);
+    REFUSED("Refuse", "Sec", "Undeclared", "2", PLUGIN_CONFIG_ADMIN_NO_SETTING);
+    REFUSED("Refuse", "Sec", "Open", "F6", PLUGIN_CONFIG_ADMIN_REFUSED);
+    REFUSED("Refuse", "Sec", "Unseen", "y", PLUGIN_CONFIG_ADMIN_REFUSED);
+    CHECK(Set("Refuse", "Sec", "Name", "new", 0x2u) == PLUGIN_CONFIG_ADMIN_REFUSED);
+    CHECK(Set("Refuse", "Sec", "Name", "new", 0x3u) == PLUGIN_CONFIG_ADMIN_REFUSED);
+    CHECK(Set("Refuse", "Sec", "Name", "new", 0x80000000u) == PLUGIN_CONFIG_ADMIN_REFUSED);
+
+    // Out of range or of the wrong type: refused, never clamped.
+    for (const char* value : { "11", "-1", "abc", "" })
+        REFUSED("Refuse", "Sec", "Int", value, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Refuse", "Sec", "Choice", "Medium", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Refuse", "Sec", "Name", nullptr, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    // Control characters, anywhere.
+    for (const char* value : { "a\nb", "a\rb", "a\tb", "a\x7f" "b", "\x01" "a", "a\x1f", "\t5" })
+        REFUSED("Refuse", "Sec", "Name", value, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    // What a read would trim or unquote.
+    for (const char* value : { " x", "x ", " ", "\"x\"", "'x'", "\"\"", "''" })
+        REFUSED("Refuse", "Sec", "Name", value, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Refuse", "Sec", "Int", " 6", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    // 768 bytes, and text the ini cannot hold: not UTF-8, or not in its code
+    // page (the cases assume 1252).
+    REFUSED("Refuse", "Sec", "Name", std::string(768, 'a').c_str(), PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Refuse", "Sec", "Name", "a\xFF" "b", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Refuse", "Sec", "Name", "\xE4\xB8\xAD", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    CHECK(!Logged(L"[ConfigAdmin]"));
+
+    // What is accepted comes back exactly as given.
+    const std::string longest(767, 'a');
+    const std::string accepted[] =
+        { longest, "\"", "'", "\"x'", "a \"b\" c", "x\"", "a;b # c = [d]", "caf\xC3\xA9", "" };
+    for (const std::string& value : accepted)
+    {
+        CHECK(Set("Refuse", "Sec", "Name", value.c_str(), PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+        CHECK(Set("Refuse", "Sec", "Name", value.c_str()) == 0);
+        CHECK(Got("Refuse", "Sec", "Name") == value);
+        CHECK(OwnRead(owner, "Sec", "Name", "unset") == value);
+    }
+
+    ConfigNotify::Forget(owner);
+}
+
+static void Test_SetUtf16Ini()
+{
+    g_source.plugins = { { "Wide", "1.0", { S("Sec", "Name", ConfigValueType::String, "") } } };
+    const wchar_t text[] = L"\xFEFF[Sec]\r\nName=old\r\n";
+    NewIni("Wide", std::string(reinterpret_cast<const char*>(text), (std::size(text) - 1) * sizeof(wchar_t)));
+    g_heard.clear();
+
+    // U+0A00 and U+0A0D can read back as nothing.
+    REFUSED("Wide", "Sec", "Name", "\xE0\xA8\x80", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Wide", "Sec", "Name", "a\xE0\xA8\x8D", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    CHECK(Set("Wide", "Sec", "Name", "\xE4\xB8\xAD", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("Wide", "Sec", "Name", "\xE4\xB8\xAD") == 0);
+    CHECK(Got("Wide", "Sec", "Name") == "\xE4\xB8\xAD");
+}
+
+static void Test_WriteFailed()
+{
+    g_source.plugins = { { "Locked", "1.0", { S("Sec", "Name", ConfigValueType::String, "") } } };
+    NewIni("Locked", "[Sec]\r\nName=old\r\n");
+    const IPluginSelf* owner = SelfFor("Locked");
+    ConfigNotify::Register(owner, Heard);
+    g_heard.clear();
+    g_log.clear();
+    CHECK(SetFileAttributesW(IniFile("Locked").c_str(), FILE_ATTRIBUTE_READONLY));
+
+    CHECK(Set("Locked", "Sec", "Name", "new", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("Locked", "Sec", "Name", "new") == PLUGIN_CONFIG_ADMIN_WRITE_FAILED);
+    CHECK(FileBytes("Locked") == "[Sec]\r\nName=old\r\n");
+    CHECK(Got("Locked", "Sec", "Name") == "old");
+    CHECK(g_heard.empty());
+    CHECK(LinesStarting(L"I [ConfigAdmin]") == 0);
+
+    SetFileAttributesW(IniFile("Locked").c_str(), FILE_ATTRIBUTE_NORMAL);
+    ConfigNotify::Forget(owner);
+}
+
+static std::vector<int> g_nested;
+static std::string g_readInside;
+
+static void SetFromInside(const char*, const char*, const char*)
+{
+    g_nested.push_back(Set("Busy", "Sec", "Other", "2"));
+    g_nested.push_back(Set("Busy", "Sec", "Other", "2", PLUGIN_CONFIG_SET_CHECK_ONLY));
+    g_readInside = Got("Busy", "Sec", "Name");
+}
+
+static void Test_Busy()
+{
+    g_source.plugins = { { "Busy", "1.0",
+        { S("Sec", "Name", ConfigValueType::String, ""), S("Sec", "Other", ConfigValueType::String, "1") } } };
+    NewIni("Busy", "[Sec]\r\nName=old\r\nOther=1\r\n");
+    const IPluginSelf* owner = SelfFor("Busy");
+    ConfigNotify::Register(owner, SetFromInside);
+    g_nested.clear();
+
+    CHECK(Set("Busy", "Sec", "Name", "new") == 0);
+    CHECK((g_nested == std::vector<int>{ PLUGIN_CONFIG_ADMIN_BUSY, PLUGIN_CONFIG_ADMIN_BUSY }));
+    CHECK(g_readInside == "new");
+    CHECK(Got("Busy", "Sec", "Other") == "1");
+
+    // A notice that comes from elsewhere, as from the Config tab, counts too.
+    g_nested.clear();
+    ConfigNotify::Fire("Busy", "Sec", "Name", "new");
+    CHECK((g_nested == std::vector<int>{ PLUGIN_CONFIG_ADMIN_BUSY, PLUGIN_CONFIG_ADMIN_BUSY }));
+
+    ConfigNotify::Forget(owner);
+    CHECK(Set("Busy", "Sec", "Other", "2") == 0);
+}
+
 int main()
 {
+    ModLoaderLogger::InitializeConfigManager();
+    g_caller = SelfFor("TestCaller");
+
     RunTest("Tags", Test_Tags);
     RunTest("SecretNames", Test_SecretNames);
     RunTest("ControlCharacters", Test_ControlCharacters);
@@ -192,6 +750,16 @@ int main()
     RunTest("Integer", Test_Integer);
     RunTest("Float", Test_Float);
     RunTest("ChoiceAndString", Test_ChoiceAndString);
+    RunTest("NotReady", Test_NotReady);   // first: it sets the source
+    RunTest("WrongThread", Test_WrongThread);
+    RunTest("List", Test_List);
+    RunTest("Get", Test_Get);
+    RunTest("ReadsLeaveTheCacheAlone", Test_ReadsLeaveTheCacheAlone);
+    RunTest("Set", Test_Set);
+    RunTest("SetRefused", Test_SetRefused);
+    RunTest("SetUtf16Ini", Test_SetUtf16Ini);
+    RunTest("WriteFailed", Test_WriteFailed);
+    RunTest("Busy", Test_Busy);
 
     printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

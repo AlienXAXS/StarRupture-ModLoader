@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  ConfigAdminTests : a console test for the checks on a setting's tags and values. See Tests/README.md.
+  ConfigAdminTests : a console test for the checks on a setting's tags and values, and for the
+  settings interface over other plugins' config. See Tests/README.md.
 
   Like PreloadTest, this project is in the solution but is deliberately NOT
   built by "Build Solution" or by CI. Right-click it and pick Build, or build
@@ -8,8 +9,8 @@
 
     msbuild Tests\ConfigAdminTests\ConfigAdminTests.vcxproj /p:Configuration="Client Release" /p:Platform=x64
 
-  It compiles the loader's own config_value_check.cpp and config_edit.cpp, as
-  the server builds them. Output goes to build\tests\config_admin_tests.exe.
+  It compiles the loader's own config sources and what a change callback runs
+  through, as the server builds them. Output goes to build\tests\config_admin_tests.exe.
 -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
@@ -99,6 +100,12 @@
   <ItemGroup Label="Loader sources under test">
     <ClCompile Include="$(CoreDir)config\config_value_check.cpp" />
     <ClCompile Include="$(CoreDir)config\config_edit.cpp" />
+    <ClCompile Include="$(CoreDir)config\config_manager.cpp" />
+    <ClCompile Include="$(CoreDir)config\config_notify.cpp" />
+    <ClCompile Include="$(CoreDir)config\config_admin.cpp" />
+    <ClCompile Include="$(CoreDir)plugins\plugin_guard.cpp" />
+    <ClCompile Include="$(CoreDir)plugins\plugin_call_gate.cpp" />
+    <ClCompile Include="$(CoreDir)plugins\plugin_watchdog.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\README.md" />
