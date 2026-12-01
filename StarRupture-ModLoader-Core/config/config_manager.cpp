@@ -134,9 +134,13 @@ namespace ModLoaderLogger
 		return bytes.size() >= 2 && bytes[0] == '\xFF' && bytes[1] == '\xFE';
 	}
 
-	static std::string ReadFileBytes(const wchar_t* path)
+	// shutOut is set when the file is there but could not be opened.
+	static std::string ReadFileBytes(const wchar_t* path, bool* shutOut = nullptr)
 	{
+		errno = 0;
 		std::ifstream in(path, std::ios::binary);
+		if (shutOut)
+			*shutOut = !in && errno != ENOENT;
 		return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 	}
 
@@ -190,41 +194,48 @@ namespace ModLoaderLogger
 		return length == 0 || (value[length - 1] & 0xFF00) != 0x0A00;
 	}
 
-	// Fills out with what to write, or returns false if the INI at configPath
-	// cannot hold it. Must be called with g_configLock held.
-	static bool PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
-	                           IniText& out)
+	// Fills out with what to write and returns Written if the INI at configPath can
+	// take it. Must be called with g_configLock held.
+	static IniWrite PrepareIniText(const wchar_t* configPath, const char* section, const char* key, const char* value,
+	                               IniText& out)
 	{
 		// A line break would end the value and start another line of the ini.
 		if (strpbrk(value, "\r\n") || !Widen(CP_UTF8, section, out.section) || !Widen(CP_UTF8, key, out.key))
-			return false;
+			return IniWrite::CannotHold;
 
 		if (!Widen(CP_UTF8, value, out.value))
-			return false;
+			return IniWrite::CannotHold;
 
-		if (ReadsAsUtf16(ReadFileBytes(configPath)))
-			return FitsUtf16Ini(out.value);
-		return FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
+		bool shutOut = false;
+		const bool fits = ReadsAsUtf16(ReadFileBytes(configPath, &shutOut))
+			? FitsUtf16Ini(out.value)
+			: FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
+		if (fits)
+			return IniWrite::Written;
+		// What a file that cannot be opened could hold is not known.
+		return shutOut ? IniWrite::Failed : IniWrite::CannotHold;
 	}
 
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
+	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
 	{
 		IPluginSelf self = {};
 		self.name = pluginName;
 		wchar_t configPath[MAX_PATH];
 		if (!g_configInitialized || !section || !key || !value ||
 			!GetPluginConfigPath(&self, configPath, MAX_PATH))
-			return false;
+			return IniWrite::Failed;
 
 		IniText text;
 		EnterCriticalSection(&g_configLock);
 
-		const BOOL result = PrepareIniText(configPath, section, key, value, text) &&
-			WritePrivateProfileStringW(text.section, text.key, text.value, configPath);
+		IniWrite result = PrepareIniText(configPath, section, key, value, text);
+		if (result == IniWrite::Written &&
+			!WritePrivateProfileStringW(text.section, text.key, text.value, configPath))
+			result = IniWrite::Failed;
 
 		// Invalidate the cached entry so the next read reflects the write immediately,
 		// without waiting for the 500 ms mtime check to fire.
-		if (result)
+		if (result == IniWrite::Written)
 		{
 			std::string cacheKey;
 			cacheKey.reserve(strlen(section) + 1 + strlen(key));
@@ -237,7 +248,7 @@ namespace ModLoaderLogger
 		}
 
 		LeaveCriticalSection(&g_configLock);
-		return result != 0;
+		return result;
 	}
 
 	// False while the file is there but cannot be opened, as when another program
@@ -282,7 +293,7 @@ namespace ModLoaderLogger
 
 	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)
 	{
-		const bool result = self && WriteStringForPlugin(self->name, section, key, value);
+		const bool result = self && WriteStringForPlugin(self->name, section, key, value) == IniWrite::Written;
 
 #ifdef MODLOADER_CLIENT_BUILD
 		// Keep the loader's own copy of this plugin's values in step, so the
@@ -876,6 +887,11 @@ namespace ModLoaderLogger
 	void ForgetPluginSchema(const char* pluginName)
 	{
 		if (!pluginName) return;
+
+#ifdef MODLOADER_CLIENT_BUILD
+		// A plugin that is loaded again starts with nothing marked as unsaved.
+		ConfigEdit::ForgetSaveErrors(pluginName);
+#endif
 
 		auto it = g_schemas.find(pluginName);
 		if (it == g_schemas.end())

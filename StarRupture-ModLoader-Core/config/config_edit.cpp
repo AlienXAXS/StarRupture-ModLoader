@@ -77,8 +77,20 @@ namespace ConfigEdit
             unsigned           changeCount = 0;
         };
 
+        // A save by Commit or SetBlocking that did not happen. A Keybind's
+        // Block toggle is kept apart from its key, under the key's name.
+        struct SaveError
+        {
+            std::string               plugin;
+            std::string               section;
+            std::string               key;
+            bool                      blockToggle;
+            ModLoaderLogger::IniWrite cause;
+        };
+
         std::mutex                                 s_mutex;
         std::map<std::string, Table, NameLess>     s_tables;
+        std::vector<SaveError>                     s_saveErrors; // empty unless a save failed
 
         // INI section and key names are case-insensitive.
         bool SameEntry(const Entry& e, const char* section, const char* key)
@@ -107,6 +119,43 @@ namespace ConfigEdit
         bool ToBool(const char* value)
         {
             return atoi(value) != 0;
+        }
+
+        bool SameSetting(const SaveError& e, const char* pluginName, const char* section, const char* key)
+        {
+            return _stricmp(e.plugin.c_str(), pluginName) == 0 &&
+                   _stricmp(e.section.c_str(), section) == 0 && _stricmp(e.key.c_str(), key) == 0;
+        }
+
+        // Drops the Block toggle's error, and the key's too unless
+        // toggleOnly. Call with s_mutex held.
+        void ClearSaveErrorLocked(const char* pluginName, const char* section, const char* key,
+                                  bool toggleOnly = false)
+        {
+            std::erase_if(s_saveErrors, [&](const SaveError& e)
+            {
+                return (e.blockToggle || !toggleOnly) && SameSetting(e, pluginName, section, key);
+            });
+        }
+
+        void ClearSaveError(const char* pluginName, const char* section, const char* key,
+                            bool toggleOnly = false)
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            ClearSaveErrorLocked(pluginName, section, key, toggleOnly);
+        }
+
+        void NoteSaveError(const char* pluginName, const char* section, const char* key,
+                           bool blockToggle, ModLoaderLogger::IniWrite cause)
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            for (SaveError& e : s_saveErrors)
+                if (e.blockToggle == blockToggle && SameSetting(e, pluginName, section, key))
+                {
+                    e.cause = cause;
+                    return;
+                }
+            s_saveErrors.push_back({pluginName, section, key, blockToggle, cause});
         }
 
         std::string SettingId(const char* section, const char* key)
@@ -379,7 +428,8 @@ namespace ConfigEdit
         CopyValue(stored, sizeof(stored), value);
         {
             std::lock_guard<std::mutex> lock(s_mutex);
-            Store(s_tables[pluginName], section, key, stored);
+            if (Store(s_tables[pluginName], section, key, stored))
+                ClearSaveErrorLocked(pluginName, section, key);
         }
 
         // Outside the lock: a handler is allowed to call back in.
@@ -418,14 +468,20 @@ namespace ConfigEdit
         }
 
         std::string stored;
-        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value))
+        const ModLoaderLogger::IniWrite written =
+            ModLoaderLogger::WriteStringForPlugin(pluginName, section, key, value);
+        if (written != ModLoaderLogger::IniWrite::Written)
         {
+            NoteSaveError(pluginName, section, key, false, written);
+
             // No key binding moves. While the INI cannot be read either, what it
             // holds is not known, so nothing more is shown or passed on.
             if (ReadStored(pluginName, section, key, stored))
                 PassOnStored(pluginName, section, key, stored.c_str());
             return;
         }
+
+        ClearSaveError(pluginName, section, key);
 
         // What the plugin reads from here on. The profile API reads some text
         // back differently than it was written: spaces at either end, quotes
@@ -482,6 +538,33 @@ namespace ConfigEdit
         return Hooks::Input::KeybindNeedsReload(pluginName, SettingId(section, key).c_str(), blank, others);
     }
 
+    const char* SaveErrorText(const char* pluginName, const char* section, const char* key)
+    {
+        if (!pluginName || !section || !key) return nullptr;
+
+        std::lock_guard<std::mutex> lock(s_mutex);
+        const SaveError* found = nullptr;
+        for (const SaveError& e : s_saveErrors)
+            if ((!found || !e.blockToggle) && SameSetting(e, pluginName, section, key))
+                found = &e;
+        if (!found) return nullptr;
+
+        return found->cause == ModLoaderLogger::IniWrite::CannotHold
+            ? "Not saved: this text can't be stored in the settings file."
+            : "Not saved: the settings file couldn't be written.";
+    }
+
+    void ForgetSaveErrors(const char* pluginName)
+    {
+        if (!pluginName) return;
+
+        std::lock_guard<std::mutex> lock(s_mutex);
+        std::erase_if(s_saveErrors, [&](const SaveError& e)
+        {
+            return _stricmp(e.plugin.c_str(), pluginName) == 0;
+        });
+    }
+
     bool GetBlocking(const char* pluginName, const char* section, const char* key)
     {
         char blockingKey[128];
@@ -500,8 +583,15 @@ namespace ConfigEdit
         BlockingKeyName(key, blockingKey, sizeof(blockingKey));
 
         // A toggle that cannot be saved stays as it was.
-        if (!ModLoaderLogger::WriteStringForPlugin(pluginName, section, blockingKey, blocking ? "1" : "0"))
+        const ModLoaderLogger::IniWrite written =
+            ModLoaderLogger::WriteStringForPlugin(pluginName, section, blockingKey, blocking ? "1" : "0");
+        if (written != ModLoaderLogger::IniWrite::Written)
+        {
+            NoteSaveError(pluginName, section, key, true, written);
             return;
+        }
+        // Only the toggle's: the key beside it may still be unsaved.
+        ClearSaveError(pluginName, section, key, true);
 
         {
             std::lock_guard<std::mutex> lock(s_mutex);
@@ -519,8 +609,8 @@ namespace ConfigEdit
         // the INI, which already has this value.
         std::lock_guard<std::mutex> lock(s_mutex);
         auto it = s_tables.find(pluginName);
-        if (it != s_tables.end())
-            Store(it->second, section, key, value);
+        if (it != s_tables.end() && Store(it->second, section, key, value))
+            ClearSaveErrorLocked(pluginName, section, key);
     }
 }
 

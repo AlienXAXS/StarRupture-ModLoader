@@ -705,6 +705,16 @@ namespace UI::ModLoaderWindow
         return 0;                     // e.g. a 0..20000 speed
     }
 
+    // The line under a setting whose last save did not happen, if any. Wraps
+    // at the column's edge.
+    static void RenderSaveError(const char* text)
+    {
+        if (!text) return;
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", text);
+        ImGui::PopTextWrapPos();
+    }
+
     // Widest single space-delimited word in text, at the current font.
     // RenderConfigTab uses this to floor a section's label column so
     // TextWrapped never has to break a word mid-character to fit it;
@@ -1164,6 +1174,7 @@ namespace UI::ModLoaderWindow
         {
             ImGui::TextDisabled("applies after reload");
         }
+        RenderSaveError(ConfigEdit::SaveErrorText(pluginName, kv.section, kv.key));
 
         if (off)
         {
@@ -1185,8 +1196,9 @@ namespace UI::ModLoaderWindow
     static void RenderSavedStateRow(size_t sectionStart, size_t sectionEnd, const ConfigSchema* schema,
                                     const char* pluginName)
     {
-        bool any     = false;
-        bool changed = false;
+        bool        any       = false;
+        bool        changed   = false;
+        const char* saveError = nullptr;
         for (size_t j = sectionStart; j < sectionEnd; ++j)
         {
             const ConfigKV&    kv = s_configEntries[j];
@@ -1196,6 +1208,8 @@ namespace UI::ModLoaderWindow
             any = true;
             if (!ConfigEdit::SameValue(kv.value, e->defaultValue))
                 changed = true;
+            if (!saveError)
+                saveError = ConfigEdit::SaveErrorText(pluginName, kv.section, kv.key);
         }
         if (!any)
             return;
@@ -1244,6 +1258,7 @@ namespace UI::ModLoaderWindow
             }
             ImGui::SetTooltip("Puts these back to their defaults: %s", keys.c_str());
         }
+        RenderSaveError(saveError);
     }
 
     // Returns true if the given VK is a modifier key (Ctrl/Shift/Alt left or right).

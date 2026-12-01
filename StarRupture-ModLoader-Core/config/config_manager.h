@@ -18,11 +18,18 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
-	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. False,
-	// with nothing written, also when its INI cannot hold the text: a UTF-16 INI
-	// refuses the few values that can stop it being read as UTF-16, any other INI
-	// takes only the characters of the system code page.
-	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
+	enum class IniWrite
+	{
+		Written,
+		CannotHold, // the INI cannot hold the text
+		Failed      // the file could not be written
+	};
+
+	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. Nothing
+	// is written unless it returns Written. A UTF-16 INI cannot hold the few
+	// values that can stop it being read as UTF-16, any other INI takes only the
+	// characters of the system code page.
+	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// What the named plugin's own ReadString would give for the file as it is
 	// now, past any cached value. False, leaving out alone, while the file cannot

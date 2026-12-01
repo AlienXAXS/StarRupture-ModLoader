@@ -91,6 +91,12 @@ namespace ConfigEdit
     void SetLive(const char* pluginName, const char* section, const char* key, const char* value);
     void Commit(const char* pluginName, const char* section, const char* key);
 
+    // The line to show at a setting whose last save by Commit or SetBlocking did
+    // not happen, or null. It stays until the setting is saved or changed, or
+    // ForgetSaveErrors. No file I/O and no allocation.
+    const char* SaveErrorText(const char* pluginName, const char* section, const char* key);
+    void ForgetSaveErrors(const char* pluginName);
+
     // True while a new key for this Keybind entry applies only after the plugin
     // is loaded again. No file I/O once the plugin's table is loaded.
     bool KeybindNeedsReload(const char* pluginName, const char* section, const char* key);

@@ -1176,6 +1176,188 @@ static void Test_LockedIniLeavesThingsAsTheyAre()
     TearDownBound(plugin);
 }
 
+static const char* const kCannotHold  = "Not saved: this text can't be stored in the settings file.";
+static const char* const kWriteFailed = "Not saved: the settings file couldn't be written.";
+
+static std::string SaveError(const TextPlugin& plugin, const char* key)
+{
+    const char* text = ConfigEdit::SaveErrorText(plugin.name.c_str(), "Text", key);
+    return text ? text : "";
+}
+
+// What the Config tab does on Enter in a text field: the change and the save,
+// then both again as the field is left. The second pass sends the same text.
+static void PressEnter(const TextPlugin& plugin, const char* key, const char* typed)
+{
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        ConfigEdit::SetLive(plugin.name.c_str(), "Text", key, typed);
+        ConfigEdit::Commit(plugin.name.c_str(), "Text", key);
+    }
+}
+
+// Text the ini cannot hold gets its own line, which outlasts the second save
+// on Enter, a save of the restored value and the page being opened again.
+static void Test_SaveErrorForRefusedText()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_errrefused");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    PressEnter(plugin, "Plain", "\xe4\xb8\xad");
+    CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
+    CHECK_STR(SaveError(plugin, "Key"), "");
+    ConfigEdit::Commit(name, "Text", "Plain"); // unchanged: "old" again
+    ConfigEdit::Load(name);
+    CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
+    CHECK(ConfigEdit::SaveErrorText(name, "text", "PLAIN") != nullptr);
+
+    // A handler that writes the restored value back changes nothing.
+    plugin.self.config->WriteString(&plugin.self, "Text", "Plain", "old");
+    CHECK_STR(SaveError(plugin, "Plain"), kCannotHold);
+
+    // Changed by the player, before any save.
+    ConfigEdit::SetLive(name, "Text", "Plain", "next");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+    ConfigEdit::Commit(name, "Text", "Plain");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    // Changed by the plugin.
+    PressEnter(plugin, "Plain", "\xe4\xb8\xad");
+    plugin.self.config->WriteString(&plugin.self, "Text", "Plain", "its own");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    TearDownBound(plugin);
+}
+
+// No line for a save that happens, for one with nothing to write, or for a
+// value stored trimmed.
+static void Test_NoSaveErrorWithoutAFailure()
+{
+    const TextPlugin plugin("ConfigEditText_errnone");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+
+    PressEnter(plugin, "Plain", "typed");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+    PressEnter(plugin, "Plain", "  padded  ");
+    CHECK_STR(TableValue(plugin, "Plain"), "padded");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+    ConfigEdit::SetBlocking(name, "Text", "Key", false);
+    CHECK_STR(SaveError(plugin, "Key"), "");
+
+    // Unchanged values are not written, so a read-only ini is no failure.
+    CHECK(SetFileAttributesW(IniPath(name).c_str(), FILE_ATTRIBUTE_READONLY));
+    PressEnter(plugin, "Plain", "padded");
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+    CHECK_STR(SaveError(plugin, "Key"), "");
+
+    SetFileAttributesW(IniPath(name).c_str(), FILE_ATTRIBUTE_NORMAL);
+    TearDownBound(plugin);
+}
+
+// A read-only ini: text, key and Block toggle each say it could not be written.
+static void Test_SaveErrorForReadOnlyIni()
+{
+    const TextPlugin plugin("ConfigEditText_errreadonly");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    const std::wstring path = IniPath(name);
+    CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+
+    PressEnter(plugin, "Plain", "typed");
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+    ConfigEdit::SetBlocking(name, "Text", "Key", false);
+    CHECK_STR(SaveError(plugin, "Key"), kWriteFailed);
+
+    // A toggle that saves takes its own line with it.
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    ConfigEdit::SetBlocking(name, "Text", "Key", false);
+    CHECK_STR(SaveError(plugin, "Key"), "");
+
+    // A key that saves also takes the toggle's: the toggle shows what is saved.
+    CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+    ConfigEdit::SetBlocking(name, "Text", "Key", true);
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    ConfigEdit::SetLive(name, "Text", "Key", "F6");
+    CHECK_STR(SaveError(plugin, "Key"), "");
+    CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK_STR(SaveError(plugin, "Key"), kWriteFailed);
+    CHECK_STR(TableValue(plugin, "Key"), "F5");
+
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    TearDownBound(plugin);
+}
+
+// A held ini, where the field keeps the typed text: it was not written, also
+// when it is text the ini could not hold, since what it holds is not known.
+static void Test_SaveErrorForLockedIni()
+{
+    const TextPlugin plugin("ConfigEditText_errlocked");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    HANDLE held = CreateFileW(IniPath(name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+
+    PressEnter(plugin, "Plain", "typed");
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+    CHECK_STR(TableValue(plugin, "Plain"), "typed");
+    PressEnter(plugin, "Plain", "\xe4\xb8\xad");
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+
+    // The same text saved once the ini is free: a save with nothing changed in
+    // the tab still ends the line.
+    PressEnter(plugin, "Plain", "typed");
+    PressEnter(plugin, "Key", "F6");
+    CloseHandle(held);
+    ConfigEdit::SetLive(name, "Text", "Plain", "typed");
+    ConfigEdit::Commit(name, "Text", "Plain");
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    // The toggle saving says nothing about the key beside it.
+    CHECK_STR(SaveError(plugin, "Key"), kWriteFailed);
+    ConfigEdit::SetBlocking(name, "Text", "Key", false);
+    CHECK_STR(SaveError(plugin, "Key"), kWriteFailed);
+
+    TearDownBound(plugin);
+}
+
+// Unloading a plugin, which a reload does too, drops its lines and no other's.
+static void Test_SaveErrorGoesWithThePlugin()
+{
+    const TextPlugin plugin("ConfigEditText_errunload");
+    const TextPlugin other("ConfigEditText_errstays");
+    SetUpBound(other);
+    SetUpBound(plugin);
+    CHECK(SetFileAttributesW(IniPath(plugin.name.c_str()).c_str(), FILE_ATTRIBUTE_READONLY));
+    CHECK(SetFileAttributesW(IniPath(other.name.c_str()).c_str(), FILE_ATTRIBUTE_READONLY));
+
+    PressEnter(plugin, "Plain", "typed");
+    ConfigEdit::SetBlocking(plugin.name.c_str(), "Text", "Key", false);
+    PressEnter(other, "Plain", "typed");
+    ModLoaderLogger::ForgetPluginSchema(plugin.name.c_str());
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+    CHECK_STR(SaveError(plugin, "Key"), "");
+    CHECK_STR(SaveError(other, "Plain"), kWriteFailed);
+
+    // Also for a plugin with no schema left to forget.
+    PressEnter(plugin, "Plain", "typed");
+    ModLoaderLogger::ForgetPluginSchema(plugin.name.c_str());
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+
+    SetFileAttributesW(IniPath(plugin.name.c_str()).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesW(IniPath(other.name.c_str()).c_str(), FILE_ATTRIBUTE_NORMAL);
+    ModLoaderLogger::ForgetPluginSchema(other.name.c_str());
+    TearDownBound(plugin);
+}
+
 // The profile API reads some text back differently than it was written. After
 // such a save the table, the last notice and a key binding take what the plugin
 // reads.
@@ -1530,6 +1712,11 @@ int main()
     RunTest("RefusedSaveRestoresFileNow",   Test_RefusedSaveRestoresTheFileNow);
     RunTest("FailedWriteKeepsStored",       Test_FailedWriteKeepsStored);
     RunTest("LockedIniLeavesThingsAsTheyAre", Test_LockedIniLeavesThingsAsTheyAre);
+    RunTest("SaveErrorForRefusedText",      Test_SaveErrorForRefusedText);
+    RunTest("NoSaveErrorWithoutAFailure",   Test_NoSaveErrorWithoutAFailure);
+    RunTest("SaveErrorForReadOnlyIni",      Test_SaveErrorForReadOnlyIni);
+    RunTest("SaveErrorForLockedIni",        Test_SaveErrorForLockedIni);
+    RunTest("SaveErrorGoesWithThePlugin",   Test_SaveErrorGoesWithThePlugin);
     RunTest("SaveTakesWhatThePluginReads",  Test_SaveTakesWhatThePluginReads);
     RunTest("ConfigTabCutsAtWholeCharacters", Test_ConfigTabCutsAtWholeCharacters);
     RunTest("TabAndPluginAgree",            Test_TabAndPluginAgree);
