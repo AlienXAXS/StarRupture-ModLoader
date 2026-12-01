@@ -364,6 +364,250 @@ static void Test_PluginWriteVisibleThroughGet()
     UI::PluginPanelRegistry::UnregisterOnConfigChanged(&g_selfA, OnChangedA);
 }
 
+// ---------------------------------------------------------------------------
+// What an ini holds in the field, kept across the next launch
+// ---------------------------------------------------------------------------
+
+static const ConfigEntry kTextEntries[] =
+{
+    { "Text", "Plain", ConfigValueType::String, "x",   "", 0.0f, 0.0f },
+    { "Text", "Utf8",  ConfigValueType::String, "x",   "", 0.0f, 0.0f },
+    { "Text", "Ansi",  ConfigValueType::String, "x",   "", 0.0f, 0.0f },
+    { "Text", "Blank", ConfigValueType::String, "def", "", 0.0f, 0.0f },
+    { "Text", "Added", ConfigValueType::String, "new", "", 0.0f, 0.0f },
+};
+static const ConfigSchema kTextSchema = { kTextEntries, 5 };
+
+// A plugin of its own for each file, so no case reads another's cache.
+struct TextPlugin
+{
+    std::string name;
+    IPluginSelf self = {};
+
+    explicit TextPlugin(const char* pluginName) : name(pluginName)
+    {
+        self.name   = name.c_str();
+        self.config = ModLoaderLogger::GetPluginConfig();
+        DeleteFileW(IniPath(name.c_str()).c_str());
+    }
+    ~TextPlugin() { DeleteFileW(IniPath(name.c_str()).c_str()); }
+
+    std::string Read(const char* key) const
+    {
+        char value[1024] = {};
+        self.config->ReadString(&self, "Text", key, value, sizeof(value), "<default>");
+        return value;
+    }
+    // What the next launch does.
+    void Register() const
+    {
+        BackdateFile(name.c_str());
+        self.config->InitializeFromSchema(&self, &kTextSchema);
+    }
+    std::string Bytes() const
+    {
+        std::ifstream in(IniPath(name.c_str()).c_str(), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    void Put(const std::string& bytes) const
+    {
+        std::ofstream out(IniPath(name.c_str()).c_str(), std::ios::binary);
+        out.write(bytes.data(), bytes.size());
+    }
+    bool Save(const char* key, const char* typed) const
+    {
+        ConfigEdit::Load(name.c_str());
+        ConfigEdit::SetLive(name.c_str(), "Text", key, typed);
+        ConfigEdit::Commit(name.c_str(), "Text", key);
+        return true;
+    }
+};
+
+static std::string Utf16File(const std::wstring& text)
+{
+    return std::string("\xFF\xFE", 2) +
+        std::string(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
+}
+
+static bool Contains(const std::string& all, const std::string& part)
+{
+    return all.find(part) != std::string::npos;
+}
+
+// Code page cases name the one they were written for.
+static bool Needs1252()
+{
+    if (GetACP() == 1252)
+        return true;
+    printf("    skipped: needs system code page 1252, this is %u\n", GetACP());
+    return false;
+}
+
+static const char* const kKeys[] = { "Plain", "Utf8", "Ansi", "Blank" };
+
+// Registering a schema over a file changes no value a plugin reads from it, and
+// no byte of any value.
+static void Test_ReformatKeepsValues()
+{
+    struct Kind { const char* name; std::string utf8, ansi; };
+    // Made-up values. "Utf8" and "Ansi" hold what each kind of writer leaves.
+    const Kind kinds[] =
+    {
+        { "ascii",   "hello world", "plain" },
+        { "utf8",    "caf\xc3\xa9 \xe4\xb8\xad \xe2\x80\x94", "plain" },
+        { "ansi",    "plain", "caf\xe9 \x80 \x81" },
+        { "mixed",   "caf\xc3\xa9", "caf\xe9" },
+    };
+
+    for (const Kind& kind : kinds)
+    {
+        printf("    %s\n", kind.name);
+        const TextPlugin plugin((std::string("ConfigEditText_") + kind.name).c_str());
+        const std::string lines[] = { "Plain=abc 123\r\n", "Utf8=" + kind.utf8 + "\r\n",
+                                      "Ansi=" + kind.ansi + "\r\n", "Blank=\r\n" };
+        std::string file = "[Text]\r\n";
+        for (const std::string& line : lines)
+            file += line;
+        plugin.Put(file);
+
+        std::vector<std::string> before;
+        for (const char* key : kKeys)
+            before.push_back(plugin.Read(key));
+
+        for (int launch = 0; launch < 2; ++launch)
+        {
+            plugin.Register();
+            for (size_t i = 0; i < before.size(); ++i)
+                CHECK_STR(plugin.Read(kKeys[i]), before[i]);
+            for (const std::string& line : lines)
+                CHECK(Contains(plugin.Bytes(), line));
+        }
+        CHECK_STR(plugin.Read("Added"), "new");
+    }
+
+    printf("    utf16\n");
+    const TextPlugin plugin("ConfigEditText_utf16");
+    const std::wstring lines[] = { L"Plain=abc 123\r\n", L"Utf8=caf\x00e9 \x4e2d\r\n",
+                                   L"Ansi=\x20ac \x0416\r\n", L"Blank=\r\n" };
+    std::wstring file = L"[Text]\r\n";
+    for (const std::wstring& line : lines)
+        file += line;
+    plugin.Put(Utf16File(file));
+
+    std::vector<std::string> before;
+    for (const char* key : kKeys)
+        before.push_back(plugin.Read(key));
+    CHECK_STR(before[1], "caf\xc3\xa9 \xe4\xb8\xad");
+
+    for (int launch = 0; launch < 2; ++launch)
+    {
+        plugin.Register();
+        for (size_t i = 0; i < before.size(); ++i)
+            CHECK_STR(plugin.Read(kKeys[i]), before[i]);
+        CHECK(plugin.Bytes().compare(0, 2, "\xFF\xFE", 2) == 0);
+        for (const std::wstring& line : lines)
+            CHECK(Contains(plugin.Bytes(), Utf16File(line).substr(2)));
+    }
+    CHECK_STR(plugin.Read("Added"), "new");
+}
+
+// A plugin write is stored so that the file can hold it, or WriteString returns
+// false and leaves the file alone.
+static void Test_WriteReportsWhatItCannotStore()
+{
+    const TextPlugin plugin("ConfigEditText_refuse");
+    plugin.Put("[Text]\r\nPlain=old\r\n");
+    plugin.Register();
+    CHECK_STR(plugin.Read("Plain"), "old");
+    const std::string file = plugin.Bytes();
+
+    const std::string tooLong(1100, 'a');
+    // Not UTF-8, a line break, too long: on any code page.
+    for (const char* value : { "caf\xe9", "a\r\nAnsi=injected", "a\nb", tooLong.c_str() })
+    {
+        CHECK(!plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value));
+        CHECK(plugin.Bytes() == file);
+        CHECK_STR(plugin.Read("Plain"), "old");
+    }
+
+    if (Needs1252())
+    {
+        // No such character, and one the code page would swap for a look-alike.
+        for (const char* value : { "ok \xe4\xb8\xad", "\xc4\x81" })
+        {
+            CHECK(!plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value));
+            CHECK(plugin.Bytes() == file);
+            CHECK_STR(plugin.Read("Plain"), "old");
+        }
+
+        const char* fits = "caf\xc3\xa9 \xe2\x82\xac";
+        CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", fits));
+        CHECK_STR(plugin.Read("Plain"), fits);
+        plugin.Register();
+        CHECK_STR(plugin.Read("Plain"), fits);
+        CHECK(Contains(plugin.Bytes(), "Plain=caf\xe9 \x80\r\n"));
+    }
+
+    // A UTF-16 ini holds any character.
+    const TextPlugin wide("ConfigEditText_wide");
+    wide.Put(Utf16File(L"[Text]\r\nPlain=old\r\n"));
+    CHECK_STR(wide.Read("Plain"), "old");
+    const char* any = "ok \xe4\xb8\xad \xc4\x81";
+    CHECK(wide.self.config->WriteString(&wide.self, "Text", "Plain", any));
+    CHECK_STR(wide.Read("Plain"), any);
+    wide.Register();
+    CHECK_STR(wide.Read("Plain"), any);
+}
+
+static std::string Shown(const TextPlugin& plugin, const char* key)
+{
+    ConfigEdit::Load(plugin.name.c_str());
+    char value[sizeof(ConfigEdit::Entry::value)] = {};
+    ConfigEdit::Get(plugin.name.c_str(), "Text", key, value, sizeof(value));
+    return value;
+}
+
+// In a UTF-16 ini the Config tab shows the text and a save keeps all of it.
+static void Test_ConfigTabKeepsUtf16Text()
+{
+    const TextPlugin plugin("ConfigEditText_tab16");
+    plugin.Put(Utf16File(L"[Text]\r\nPlain=caf\x00e9 \x0436 \x0416 \x4e2d\r\n"));
+    plugin.Register();
+
+    const std::string text = "caf\xc3\xa9 \xd0\xb6 \xd0\x96 \xe4\xb8\xad";
+    CHECK_STR(Shown(plugin, "Plain"), text);
+
+    // The user adds to what the tab shows.
+    plugin.Save("Plain", (Shown(plugin, "Plain") + "!").c_str());
+    CHECK_STR(plugin.Read("Added"), "new");
+    CHECK(Contains(plugin.Bytes(), Utf16File(L"Plain=caf\x00e9 \x0436 \x0416 \x4e2d!\r\n").substr(2)));
+    plugin.Register();
+    CHECK_STR(plugin.Read("Plain"), text + "!");
+}
+
+// In any other ini a Config tab save stores the same bytes as before, and they
+// and the other values are still there after the next launch.
+static void Test_ConfigTabSaveKeepsBytes()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_tab");
+    plugin.Put("[Text]\r\nPlain=old\r\nUtf8=caf\xc3\xa9\r\nAnsi=caf\xe9\r\n");
+    plugin.Register();
+
+    plugin.Save("Plain", "d\xc3\xa9j\xc3\xa0");
+    plugin.Save("Utf8", (Shown(plugin, "Utf8") + "!").c_str());
+    plugin.Save("Ansi", (Shown(plugin, "Ansi") + "!").c_str());
+    const char* const lines[] = { "Plain=d\xc3\xa9j\xc3\xa0\r\n", "Utf8=caf\xc3\xa9!\r\n",
+                                  "Ansi=caf\xe9!\r\n" };
+    for (const char* line : lines)
+        CHECK(Contains(plugin.Bytes(), line));
+    plugin.Register();
+    for (const char* line : lines)
+        CHECK(Contains(plugin.Bytes(), line));
+}
+
 // A handler that clamps the value it was just told about, through the
 // IPluginConfig a plugin really has. Commit persists the table, so it is the
 // clamped value that reaches the file, not the one the page tried to set.
@@ -584,6 +828,10 @@ int main()
     RunTest("HandlerMayCallBack",           Test_HandlerMayCallBack);
     RunTest("KeybindRebindOnCommit",        Test_KeybindRebindOnCommit);
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
+    RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
+    RunTest("WriteReportsWhatItCannotStore", Test_WriteReportsWhatItCannotStore);
+    RunTest("ConfigTabKeepsUtf16Text",      Test_ConfigTabKeepsUtf16Text);
+    RunTest("ConfigTabSaveKeepsBytes",      Test_ConfigTabSaveKeepsBytes);
     RunTest("ClampedValueIsPersisted",      Test_ClampedValueIsPersisted);
     RunTest("BlockStateIgnoresCase",        Test_BlockStateIgnoresCase);
     RunTest("CallbackPurgedOnUnload",       Test_CallbackPurgedOnUnload);

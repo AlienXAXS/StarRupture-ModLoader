@@ -109,6 +109,15 @@ namespace ConfigEdit
             return atoi(value) != 0;
         }
 
+        // A UTF-16 ini holds any character, so its text is UTF-8 in the table.
+        std::string ToUtf8(const wchar_t* text, size_t length)
+        {
+            std::string out(length * 3, '\0');
+            out.resize(WideCharToMultiByte(CP_UTF8, 0, text, static_cast<int>(length),
+                out.data(), static_cast<int>(out.size()), nullptr, nullptr));
+            return out;
+        }
+
         // Parses every section + key=value pair of the plugin's INI, in file
         // order. Reads the disk, so never call it with s_mutex held.
         std::vector<Entry> ReadIni(const char* pluginName)
@@ -118,6 +127,8 @@ namespace ConfigEdit
             wchar_t iniPath[MAX_PATH];
             if (!GetIniPath(pluginName, iniPath, MAX_PATH))
                 return out;
+
+            const bool utf16 = ModLoaderLogger::IsUtf16Ini(iniPath);
 
             // Enumerate section names (double-NUL terminated list)
             wchar_t sectionBuf[4096] = {};
@@ -139,7 +150,10 @@ namespace ConfigEdit
                     int keyLen = static_cast<int>(eq - kv);
                     if (keyLen <= 0 || keyLen >= static_cast<int>(sizeof(entry.key))) continue;
                     snprintf(entry.key, sizeof(entry.key), "%.*ls", keyLen, kv);
-                    snprintf(entry.value, sizeof(entry.value), "%ls", eq + 1);
+                    if (utf16)
+                        strncpy_s(entry.value, ToUtf8(eq + 1, wcslen(eq + 1)).c_str(), _TRUNCATE);
+                    else
+                        snprintf(entry.value, sizeof(entry.value), "%ls", eq + 1);
 
                     out.push_back(entry);
                 }
@@ -330,6 +344,8 @@ namespace ConfigEdit
         swprintf_s(wsec, L"%S", section);
         swprintf_s(wkey, L"%S", key);
         swprintf_s(wval, L"%S", value);
+        if (ModLoaderLogger::IsUtf16Ini(iniPath))
+            MultiByteToWideChar(CP_UTF8, 0, value, -1, wval, ARRAYSIZE(wval));
 
         // Nothing to write if the file already says this.
         static const wchar_t kAbsent[] = L"\x1f<absent>\x1f";

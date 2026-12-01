@@ -17,6 +17,10 @@ namespace ModLoaderLogger
 	// Get the global config interface (uses the interface from plugin_interface.h)
 	IPluginConfig* GetPluginConfig();
 
+	// Whether the INI starts with the UTF-16 byte order mark. Such a file holds any
+	// character; the profile API reads and writes any other in the system code page.
+	bool IsUtf16Ini(const wchar_t* path);
+
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);
 
