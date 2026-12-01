@@ -199,6 +199,26 @@ namespace Hooks::Input
 		// only name the plugin ever knew, for every plugin, without an interface
 		// change or any of them being aware this problem existed.
 		char originalComboStr[64];
+
+		// An entry with an empty comboStr is waiting for a key and fires for
+		// nothing. waitingFor names the config entry that was cleared
+		// ("section|key"); it is empty for a name registered blank.
+		char waitingFor[130];
+		// Registered blank, and no config entry can safely be given it.
+		bool unclaimable;
+	};
+
+	static bool IsWaiting(const NamedComboEntry& e) { return e.comboStr[0] == '\0'; }
+	template <class Entry> static bool IsWaiting(const Entry&) { return false; }
+
+	// A Keybind config entry whose registrations are not on the value it shows,
+	// until its plugin is loaded again. appliedCombo is what they are still on,
+	// blank for none.
+	struct StaleKeybind
+	{
+		HMODULE     module;
+		std::string settingId;
+		std::string appliedCombo;
 	};
 
 	// Advanced-combo entries: registered via RegisterKeybindCombo (enum + explicit mods).
@@ -214,6 +234,7 @@ namespace Hooks::Input
 	static std::vector<CallbackEntry>      s_callbacks;
 	static std::vector<NamedComboEntry>    s_namedCombos;
 	static std::vector<ComboCallbackEntry> s_comboCallbacks;
+	static std::vector<StaleKeybind>       s_staleKeybinds;
 	// Blocking map: canonical combo string (e.g. "Ctrl+C") -> the owners that
 	// want it blocked. A combo blocks while at least one owner remains; an empty
 	// set is erased. Protected by s_mutex. Default absent = non-blocking.
@@ -243,6 +264,7 @@ namespace Hooks::Input
 		s_callbacks.clear();
 		s_namedCombos.clear();
 		s_comboCallbacks.clear();
+		s_staleKeybinds.clear();
 		s_blockingMap.clear();
 		s_initialized = false;
 		ModLoaderLogger::LogInfo(L"[KeybindRegistry] Shutdown - all keybinds cleared");
@@ -260,6 +282,9 @@ namespace Hooks::Input
 			PluginGuard::ForgetModule(s_comboCallbacks, module, [](const ComboCallbackEntry& e) { return e.callback; });
 		if (dropped)
 			ModLoaderLogger::LogDebug(L"[KeybindRegistry] Dropped %zu keybind(s) of an unloading plugin", dropped);
+		s_staleKeybinds.erase(std::remove_if(s_staleKeybinds.begin(), s_staleKeybinds.end(),
+		                                     [module](const StaleKeybind& s) { return s.module == module; }),
+		                      s_staleKeybinds.end());
 	}
 
 	// -----------------------------------------------------------------------
@@ -524,14 +549,38 @@ namespace Hooks::Input
 
 	void RegisterKeybindByName(const char* combo, EModKeyEvent event, PluginKeybindCallback callback)
 	{
-		if (!combo || !*combo)
+		if (!combo)
 		{
-			ModLoaderLogger::LogWarn(L"[KeybindRegistry] RegisterKeybindByName: null/empty string ignored");
+			ModLoaderLogger::LogWarn(L"[KeybindRegistry] RegisterKeybindByName: null string ignored");
 			return;
 		}
 		if (!callback)
 		{
 			ModLoaderLogger::LogWarn(L"[KeybindRegistry] RegisterKeybindByName: null callback ignored");
+			return;
+		}
+
+		// A blank name is a cleared key setting: the entry waits for the config
+		// page to give that setting a key.
+		if (!*combo)
+		{
+			std::lock_guard<std::mutex> lock(s_mutex);
+			s_namedCombos.erase(std::remove_if(s_namedCombos.begin(), s_namedCombos.end(),
+			                                   [&](const NamedComboEntry& e)
+			                                   {
+				                                   return IsWaiting(e) && !e.waitingFor[0] &&
+				                                          e.event == event && e.callback == callback;
+			                                   }),
+			                    s_namedCombos.end());
+
+			NamedComboEntry entry = {};
+			entry.key      = EModKey::Unknown;
+			entry.event    = event;
+			entry.callback = callback;
+			s_namedCombos.push_back(entry);
+
+			ModLoaderLogger::LogDebug(L"[KeybindRegistry] Registered blank bind, waiting for a key: event=%u",
+			                          static_cast<unsigned>(event));
 			return;
 		}
 
@@ -546,6 +595,15 @@ namespace Hooks::Input
 		// All by-name registrations go into s_namedCombos so UpdateKeybindByName
 		// can always locate and patch them when the user rebinds via the config UI.
 		std::lock_guard<std::mutex> lock(s_mutex);
+
+		// A plugin binding a key itself may be doing so for the setting it
+		// registered blank, so no config entry may be given that one any more.
+		for (auto& e : s_namedCombos)
+		{
+			if (IsWaiting(e) && !e.waitingFor[0] && e.event == event && e.callback == callback)
+				e.unclaimable = true;
+		}
+
 		for (auto& e : s_namedCombos)
 		{
 			if (e.key == key && e.mods == mods && e.event == event && e.callback == callback)
@@ -567,7 +625,7 @@ namespace Hooks::Input
 
 	void UnregisterKeybindByName(const char* combo, EModKeyEvent event, PluginKeybindCallback callback)
 	{
-		if (!combo || !*combo || !callback) return;
+		if (!combo || !callback) return;
 
 		EModKeyModifiers mods = EModKeyMod_None;
 		EModKey key = ParseComboString(combo, mods);
@@ -594,12 +652,15 @@ namespace Hooks::Input
 			                         const bool originalMatch =
 			                             strcmp(e.originalComboStr, combo) == 0;
 
-			                         return liveMatch || originalMatch;
+			                         // A blank name also means whatever of theirs waits.
+			                         const bool waitingMatch = !*combo && IsWaiting(e);
+
+			                         return liveMatch || originalMatch || waitingMatch;
 		                         });
 		s_namedCombos.erase(it, s_namedCombos.end());
 
 		const size_t removed = before - s_namedCombos.size();
-		if (removed == 0)
+		if (removed == 0 && *combo)
 		{
 			// Worth a warning rather than silence: the caller believes it has just
 			// removed a callback it is about to invalidate, and if nothing was
@@ -613,13 +674,170 @@ namespace Hooks::Input
 		}
 	}
 
-	void UpdateKeybindByName(const char* pluginName, const char* oldCombo, const char* newCombo)
+	// True when two key names ask for the same key and modifiers, or both are blank.
+	static bool SameCombo(const char* a, const char* b)
 	{
-		if (!oldCombo || !newCombo || !*newCombo) return;
+		EModKeyModifiers modsA = EModKeyMod_None, modsB = EModKeyMod_None;
+		const EModKey keyA = ParseComboString(a, modsA);
+		const EModKey keyB = ParseComboString(b, modsB);
+		if (keyA == EModKey::Unknown || keyB == EModKey::Unknown)
+			return _stricmp(a, b) == 0;
+		return keyA == keyB && modsA == modsB;
+	}
+
+	// The address range of a loaded module. Read before s_mutex, so a per-entry
+	// test is a plain address compare and nothing under the lock touches the loader.
+	struct ModuleImage
+	{
+		uintptr_t begin;
+		uintptr_t end;
+
+		explicit ModuleImage(HMODULE module)
+		{
+			const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+			const auto* nt  = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+				reinterpret_cast<const BYTE*>(module) + dos->e_lfanew);
+			begin = reinterpret_cast<uintptr_t>(module);
+			end   = begin + nt->OptionalHeader.SizeOfImage;
+		}
+
+		bool Owns(const NamedComboEntry& e) const
+		{
+			const uintptr_t cb = reinterpret_cast<uintptr_t>(e.callback);
+			return cb >= begin && cb < end;
+		}
+	};
+
+	static std::vector<StaleKeybind>::iterator FindStaleLocked(HMODULE module, const char* settingId)
+	{
+		return std::find_if(s_staleKeybinds.begin(), s_staleKeybinds.end(),
+		                    [&](const StaleKeybind& s)
+		                    {
+			                    return s.module == module && _stricmp(s.settingId.c_str(), settingId) == 0;
+		                    });
+	}
+
+	static bool HasWaitingForLocked(const ModuleImage& image, const char* settingId)
+	{
+		return std::any_of(s_namedCombos.begin(), s_namedCombos.end(),
+		                   [&](const NamedComboEntry& e)
+		                   {
+			                   return IsWaiting(e) && image.Owns(e) && _stricmp(e.waitingFor, settingId) == 0;
+		                   });
+	}
+
+	// A registration made blank carries no setting name, so it can only be this
+	// setting's when every other blank one already has its own waiting.
+	static bool OtherBlanksAccountedLocked(const ModuleImage& image, const std::vector<KeybindSetting>& others)
+	{
+		return std::all_of(others.begin(), others.end(),
+		                   [&](const KeybindSetting& s)
+		                   {
+			                   return !s.value.empty() || HasWaitingForLocked(image, s.id.c_str());
+		                   });
+	}
+
+	// Moves every registration `picks` chooses to (key, mods), then keeps one
+	// per callback and event there: a plugin that handled the change itself has
+	// its callback on the new key already, and must not hear it twice.
+	template <class Picks>
+	static int MoveNamedLocked(EModKey key, EModKeyModifiers mods, const char* combo, Picks picks)
+	{
+		int moved = 0;
+		for (auto& e : s_namedCombos)
+		{
+			if (!picks(e)) continue;
+
+			e.key  = key;
+			e.mods = mods;
+			strncpy_s(e.comboStr, combo, _TRUNCATE);
+			e.waitingFor[0] = '\0';
+			e.unclaimable   = false;
+			++moved;
+		}
+		if (moved == 0)
+			return 0;
+
+		for (size_t i = 0; i < s_namedCombos.size(); ++i)
+		{
+			const NamedComboEntry first = s_namedCombos[i];
+			if (first.key != key || first.mods != mods) continue;
+
+			s_namedCombos.erase(std::remove_if(s_namedCombos.begin() + i + 1, s_namedCombos.end(),
+			                                   [&](const NamedComboEntry& e)
+			                                   {
+				                                   return e.key == key && e.mods == mods &&
+				                                          e.event == first.event &&
+				                                          e.callback == first.callback;
+			                                   }),
+			                    s_namedCombos.end());
+		}
+		return moved;
+	}
+
+	// A setting that was blank gets a key, with nothing waiting under its name.
+	// What the plugin registered blank is given to it when it can only be its
+	// own; otherwise the setting is marked as applying after a reload. With
+	// nothing registered blank, the plugin sees to the key itself.
+	static int ClaimBlankLocked(const ModuleImage& image, HMODULE owner, const char* settingId,
+	                            EModKey key, EModKeyModifiers mods, const char* combo,
+	                            const std::vector<KeybindSetting>& others)
+	{
+		const auto blank = [&](const NamedComboEntry& e)
+		{
+			return IsWaiting(e) && !e.waitingFor[0] && image.Owns(e);
+		};
+		const auto claimable = [&](const NamedComboEntry& e) { return blank(e) && !e.unclaimable; };
+
+		if (!std::any_of(s_namedCombos.begin(), s_namedCombos.end(), blank))
+			return 0;
+
+		if (std::any_of(s_namedCombos.begin(), s_namedCombos.end(), claimable) &&
+		    OtherBlanksAccountedLocked(image, others))
+			return MoveNamedLocked(key, mods, combo, claimable);
+
+		// A callback that waits blank and is on the new key already: the plugin
+		// bound it itself, and its blank registration is done with.
+		std::vector<NamedComboEntry> bound;
+		for (const auto& e : s_namedCombos)
+			if (e.key == key && e.mods == mods && image.Owns(e))
+				bound.push_back(e);
+
+		const auto handled = [&](const NamedComboEntry& e)
+		{
+			return blank(e) && std::any_of(bound.begin(), bound.end(),
+			                               [&](const NamedComboEntry& b)
+			                               {
+				                               return b.callback == e.callback && b.event == e.event;
+			                               });
+		};
+		const auto firstHandled = std::remove_if(s_namedCombos.begin(), s_namedCombos.end(), handled);
+		if (firstHandled != s_namedCombos.end())
+		{
+			s_namedCombos.erase(firstHandled, s_namedCombos.end());
+			return 0;
+		}
+
+		for (auto& e : s_namedCombos)
+			if (blank(e))
+				e.unclaimable = true;
+		s_staleKeybinds.push_back({owner, settingId, std::string()});
+		return 0;
+	}
+
+	void UpdateKeybindByName(const char* pluginName, const char* settingId,
+	                         const char* oldCombo, const char* newCombo,
+	                         const std::vector<KeybindSetting>& otherSettings)
+	{
+		if (!settingId || !oldCombo || !newCombo) return;
+
+		const bool clearing = !*newCombo;
+		const bool wasBlank = !*oldCombo;
+		if (clearing && wasBlank) return;
 
 		EModKeyModifiers newMods = EModKeyMod_None;
 		EModKey newKey = ParseComboString(newCombo, newMods);
-		if (newKey == EModKey::Unknown)
+		if (!clearing && newKey == EModKey::Unknown)
 		{
 			ModLoaderLogger::LogWarn(L"[KeybindRegistry] UpdateKeybindByName: could not parse new combo '%S'", newCombo);
 			return;
@@ -630,9 +848,6 @@ namespace Hooks::Input
 		// BetterDrone and BetterCheats both on F10, the user moves BetterDrone to
 		// F9, and BetterCheats silently followed it. The combo is a value two
 		// plugins can share; the callback's module is not.
-		//
-		// The image range is read here, before s_mutex, so the per-entry test is a
-		// plain address compare and nothing under the lock touches the loader.
 		HMODULE owner = PluginManager::GetPluginModule(pluginName);
 		if (!owner)
 		{
@@ -640,30 +855,106 @@ namespace Hooks::Input
 			                         L"not rebinding %S -> %S", pluginName ? pluginName : "?", oldCombo, newCombo);
 			return;
 		}
-		const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(owner);
-		const auto* nt  = reinterpret_cast<const IMAGE_NT_HEADERS*>(
-			reinterpret_cast<const BYTE*>(owner) + dos->e_lfanew);
-		const uintptr_t ownerBegin = reinterpret_cast<uintptr_t>(owner);
-		const uintptr_t ownerEnd   = ownerBegin + nt->OptionalHeader.SizeOfImage;
+		const ModuleImage image(owner);
 
 		std::lock_guard<std::mutex> lock(s_mutex);
-		int updated = 0;
-		for (auto& e : s_namedCombos)
+
+		// These registrations are not on the old value, so there is nothing to
+		// move. Back on the value they are on, the setting is in step again.
+		const auto stale = FindStaleLocked(owner, settingId);
+		if (stale != s_staleKeybinds.end())
 		{
-			if (strcmp(e.comboStr, oldCombo) != 0) continue;
+			if (SameCombo(stale->appliedCombo.c_str(), newCombo))
+				s_staleKeybinds.erase(stale);
+			return;
+		}
 
-			const uintptr_t cb = reinterpret_cast<uintptr_t>(e.callback);
-			if (cb < ownerBegin || cb >= ownerEnd) continue;
+		const auto onOld = [&](const NamedComboEntry& e)
+		{
+			return !IsWaiting(e) && image.Owns(e) && strcmp(e.comboStr, oldCombo) == 0;
+		};
 
-			e.key  = newKey;
-			e.mods = newMods;
-			strncpy_s(e.comboStr, newCombo, _TRUNCATE);
-			++updated;
+		int updated = 0;
+		if (wasBlank)
+		{
+			const auto own = [&](const NamedComboEntry& e)
+			{
+				return IsWaiting(e) && image.Owns(e) && _stricmp(e.waitingFor, settingId) == 0;
+			};
+			updated = MoveNamedLocked(newKey, newMods, newCombo, own);
+			if (updated == 0)
+				updated = ClaimBlankLocked(image, owner, settingId, newKey, newMods, newCombo, otherSettings);
+		}
+		else if (clearing)
+		{
+			// Two settings on one key: which registrations are this one's cannot
+			// be told, and parking the other's would take its key away.
+			const bool shared = std::any_of(otherSettings.begin(), otherSettings.end(),
+			                                [&](const KeybindSetting& s)
+			                                {
+				                                return SameCombo(s.value.c_str(), oldCombo);
+			                                });
+			if (shared)
+			{
+				if (std::any_of(s_namedCombos.begin(), s_namedCombos.end(), onOld))
+					s_staleKeybinds.push_back({owner, settingId, oldCombo});
+				return;
+			}
+
+			for (auto& e : s_namedCombos)
+			{
+				if (!onOld(e)) continue;
+
+				e.key  = EModKey::Unknown;
+				e.mods = EModKeyMod_None;
+				e.comboStr[0] = '\0';
+				strncpy_s(e.waitingFor, settingId, _TRUNCATE);
+				++updated;
+			}
+		}
+		else
+		{
+			updated = MoveNamedLocked(newKey, newMods, newCombo, onOld);
 		}
 
 		if (updated > 0)
-			ModLoaderLogger::LogDebug(L"[KeybindRegistry] Live-rebound %d registration(s) for plugin=%S: %S -> %S",
+			ModLoaderLogger::LogDebug(L"[KeybindRegistry] Live-rebound %d registration(s) for plugin=%S: '%S' -> '%S'",
 			                          updated, pluginName ? pluginName : "?", oldCombo, newCombo);
+	}
+
+	bool KeybindNeedsReload(const char* pluginName, const char* settingId, bool blank,
+	                        const std::vector<KeybindSetting>& otherSettings)
+	{
+		if (!settingId) return false;
+
+		const auto unnamed = [](const NamedComboEntry& e) { return IsWaiting(e) && !e.waitingFor[0]; };
+
+		// The config page asks every frame, and mostly there is nothing to ask.
+		{
+			std::lock_guard<std::mutex> lock(s_mutex);
+			if (s_staleKeybinds.empty() &&
+			    (!blank || std::none_of(s_namedCombos.begin(), s_namedCombos.end(), unnamed)))
+				return false;
+		}
+
+		HMODULE owner = PluginManager::GetPluginModule(pluginName);
+		if (!owner) return false;
+		const ModuleImage image(owner);
+
+		std::lock_guard<std::mutex> lock(s_mutex);
+		if (FindStaleLocked(owner, settingId) != s_staleKeybinds.end())
+			return true;
+		if (!blank || HasWaitingForLocked(image, settingId))
+			return false;
+
+		bool any = false, claimable = false;
+		for (const auto& e : s_namedCombos)
+		{
+			if (!unnamed(e) || !image.Owns(e)) continue;
+			any = true;
+			claimable = claimable || !e.unclaimable;
+		}
+		return any && (!claimable || !OtherBlanksAccountedLocked(image, otherSettings));
 	}
 
 	// -----------------------------------------------------------------------
@@ -987,7 +1278,8 @@ namespace Hooks::Input
 	static bool StillRegistered(const std::vector<Entry>& list, Callback cb)
 	{
 		std::lock_guard<std::mutex> lock(s_mutex);
-		return std::any_of(list.begin(), list.end(), [cb](const Entry& e) { return e.callback == cb; });
+		return std::any_of(list.begin(), list.end(),
+		                   [cb](const Entry& e) { return e.callback == cb && !IsWaiting(e); });
 	}
 
 	void Dispatch(EModKey key, EModKeyModifiers mods, EModKeyEvent event)
@@ -1060,7 +1352,7 @@ namespace Hooks::Input
 			// plugin's own unregister can miss them entirely.
 			for (auto it = s_namedCombos.begin(); it != s_namedCombos.end(); )
 			{
-				if (it->key != key || it->event != event) { ++it; continue; }
+				if (IsWaiting(*it) || it->key != key || it->event != event) { ++it; continue; }
 
 				// Named entries with mods require an exact match. Entries with no
 				// mods fire regardless of current modifier state -- unless a more
@@ -1123,7 +1415,9 @@ namespace Hooks::Input
 		std::lock_guard<std::mutex> lock(s_mutex);
 
 		if (outSimple)         *outSimple         = static_cast<int>(s_callbacks.size());
-		if (outNamedCombos)    *outNamedCombos    = static_cast<int>(s_namedCombos.size());
+		if (outNamedCombos)    *outNamedCombos    = static_cast<int>(std::count_if(
+			s_namedCombos.begin(), s_namedCombos.end(),
+			[](const NamedComboEntry& e) { return !IsWaiting(e); }));
 		if (outAdvancedCombos) *outAdvancedCombos = static_cast<int>(s_comboCallbacks.size());
 
 		if (outBlocking)

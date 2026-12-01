@@ -1159,6 +1159,12 @@ namespace UI::ModLoaderWindow
                 ImGui::SetTooltip("Reset to default: %s", e->defaultValue);
         }
 
+        // Below the row's controls, so it moves none of them.
+        if (isKeybind && ConfigEdit::KeybindNeedsReload(pluginName, kv.section, kv.key))
+        {
+            ImGui::TextDisabled("applies after reload");
+        }
+
         if (off)
         {
             ImGui::EndDisabled();

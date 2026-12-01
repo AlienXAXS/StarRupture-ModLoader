@@ -90,6 +90,10 @@ namespace ConfigEdit
     void SetLive(const char* pluginName, const char* section, const char* key, const char* value);
     void Commit(const char* pluginName, const char* section, const char* key);
 
+    // True while a new key for this Keybind entry applies only after the plugin
+    // is loaded again. No file I/O once the plugin's table is loaded.
+    bool KeybindNeedsReload(const char* pluginName, const char* section, const char* key);
+
     // The <key>Blocking toggle of a Keybind entry. SetBlocking writes the INI
     // straight away, the same as the toggle always has.
     bool GetBlocking(const char* pluginName, const char* section, const char* key);

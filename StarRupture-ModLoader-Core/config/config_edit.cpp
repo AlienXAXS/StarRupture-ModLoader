@@ -109,6 +109,31 @@ namespace ConfigEdit
             return atoi(value) != 0;
         }
 
+        std::string SettingId(const char* section, const char* key)
+        {
+            return std::string(section) + "|" + key;
+        }
+
+        // The plugin's Keybind entries other than (section, key), as they are
+        // now. Reads the table only.
+        std::vector<Hooks::Input::KeybindSetting> OtherKeybinds(const char* pluginName,
+                                                                const char* section, const char* key)
+        {
+            std::vector<Hooks::Input::KeybindSetting> others;
+            const ConfigSchema* schema = ModLoaderLogger::GetPluginSchema(pluginName);
+            for (int i = 0; schema && i < schema->entryCount; ++i)
+            {
+                const ConfigEntry& e = schema->entries[i];
+                if (e.type != ConfigValueType::Keybind || !e.section || !e.key) continue;
+                if (_stricmp(e.section, section) == 0 && _stricmp(e.key, key) == 0) continue;
+
+                char value[sizeof(Entry::value)] = {};
+                Get(pluginName, e.section, e.key, value, sizeof(value));
+                others.push_back({SettingId(e.section, e.key), value});
+            }
+            return others;
+        }
+
         // A UTF-16 ini holds any character, so its text is UTF-8 in the table.
         std::string ToUtf8(const wchar_t* text, size_t length)
         {
@@ -378,8 +403,19 @@ namespace ConfigEdit
             SetEntryBlocking(pluginName, section, key, oldValue, false);
             SetEntryBlocking(pluginName, section, key, value, wasBlocking);
 
-            Hooks::Input::UpdateKeybindByName(pluginName, oldValue, value);
+            Hooks::Input::UpdateKeybindByName(pluginName, SettingId(section, key).c_str(), oldValue, value,
+                                              OtherKeybinds(pluginName, section, key));
         }
+    }
+
+    bool KeybindNeedsReload(const char* pluginName, const char* section, const char* key)
+    {
+        if (!pluginName || !section || !key) return false;
+
+        char value[sizeof(Entry::value)] = {};
+        Get(pluginName, section, key, value, sizeof(value));
+        return Hooks::Input::KeybindNeedsReload(pluginName, SettingId(section, key).c_str(), !value[0],
+                                                OtherKeybinds(pluginName, section, key));
     }
 
     bool GetBlocking(const char* pluginName, const char* section, const char* key)
