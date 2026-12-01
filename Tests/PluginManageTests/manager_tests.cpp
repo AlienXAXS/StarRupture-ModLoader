@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -362,16 +363,28 @@ namespace
 		return -1;
 	}
 
-	void BusyCall()
+	// A plugin call on another thread that returns only when this ends.
+	struct HeldCall
 	{
 		std::atomic<bool> inside{ false }, leave{ false };
-		std::thread call([&]
+		std::thread call{ [this]
 		{
 			const PluginCallGate::Scope gate;
 			inside = true;
 			while (!leave) Sleep(1);
-		});
-		while (!inside) Sleep(1);
+		} };
+		HeldCall() { while (!inside) Sleep(1); }
+		void Return()
+		{
+			leave = true;
+			if (call.joinable()) call.join();
+		}
+		~HeldCall() { Return(); }
+	};
+
+	void BusyCall()
+	{
+		HeldCall held;
 
 		std::string why;
 		Expect(!UnloadPlugin(IndexOf("A"), &why) && why.find("nothing was unloaded") != std::string::npos &&
@@ -395,8 +408,7 @@ namespace
 			why.find("again") == std::string::npos,
 			"no retry is offered where the unload is refused anyway: " + why);
 
-		leave = true;
-		call.join();
+		held.Return();
 		Expect(UnloadPlugin(IndexOf("A"), &why) && Count("detach A") == 1, "UNLOAD finishes it afterwards: " + why);
 	}
 
@@ -767,6 +779,49 @@ namespace
 		Expect(left == "Second ", "same name: unloading one leaves the other's schema, got " + left);
 	}
 
+	// The running A declared its schema with a copy of its name and a schema
+	// built in memory, so neither ties it to A's DLL.
+	void DuplicateRefused()
+	{
+		ConfigAdmin::Source* const source = RegisteredSettingsSource();
+		if (!source)
+		{
+			Expect(false, "duplicate refusal: the manager gave a source");
+			return;
+		}
+		const ConfigEntry entry{ "General", "Own", ConfigValueType::Integer, "1", "", 0.0f, 0.0f };
+		const auto schema = std::make_unique<ConfigSchema>(ConfigSchema{ &entry, 1 });
+		DeclareSchema("A", schema.get());
+		const std::string before = KeysOfA(source->Running());
+		Expect(before == "Own ", "duplicate refusal: the running plugin has its schema, got " + before);
+
+		Expect(PutPlugin(L"A~new.dll"), "the same plugin under another file name");
+		ScanForNewPlugins();
+		Expect(Count("attach A") == 2 && Count("detach A") == 1 && Count("init A") == 1,
+			"duplicate refusal: the second A is loaded, refused and freed");
+		Expect(ListedAs("A") == 1, "duplicate refusal: the freed DLL is not left listed, got " + std::to_string(ListedAs("A")));
+		const std::string after = KeysOfA(source->Running());
+		Expect(after == "Own ", "duplicate refusal: the running plugin still has its schema, got " + after);
+	}
+
+	// A plugin call that does not return keeps each refused DLL mapped.
+	void RefusedWhileBusy()
+	{
+		RefuseHookScans();
+		Expect(PutPlugin(L"A~new.dll") && PutPlugin(L"B.dll"), "a second A and a B");
+		{
+			const HeldCall held;
+			ScanForNewPlugins();
+		}
+		Expect(Count("attach A") == 2 && Count("detach A") == 0, "refused during a call: the second A stays mapped");
+		Expect(ListedAs("A") == 2, "refused during a call: a duplicate that stays mapped stays listed, got " +
+			std::to_string(ListedAs("A")));
+		Expect(Count("attach B") == 1 && Count("detach B") == 0 && Count("init B") == 0,
+			"refused during a call: B is refused by its hook scan and stays mapped");
+		Expect(ListedAs("B") == 1, "refused during a call: a hook scan refusal that stays mapped stays listed, got " +
+			std::to_string(ListedAs("B")));
+	}
+
 	void RefusedScan()
 	{
 		std::string why;
@@ -799,6 +854,7 @@ namespace
 		{ "install", Installing },
 		{ "busy-call", BusyCall }, { "settings-rows", SettingsRows },
 		{ "same-name-settings", SameNameSettings }, { "refused-scan", RefusedScan },
+		{ "duplicate-refused", DuplicateRefused }, { "refused-held", RefusedWhileBusy },
 	};
 
 	struct Game
@@ -889,6 +945,8 @@ void RunManagerTests(const std::wstring& root, int& checks, int& failures)
 		{ { L"A", L"StuckC" }, { L"busy-call" } },
 		{ { L"A", L"B", L"StuckC" }, { L"settings-rows", L"refused-scan" } },
 		{ { L"A", L"A~new" }, { L"same-name-settings" } },
+		{ { L"A" }, { L"duplicate-refused" } },
+		{ { L"A" }, { L"refused-held" } },
 	};
 
 	wchar_t self[MAX_PATH]{};

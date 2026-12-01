@@ -388,6 +388,8 @@ namespace PluginManager
 	};
 
 	std::vector<std::unique_ptr<LoadedPlugin>> g_loadedPlugins;
+	// Records dropped from the list while their DLL stayed mapped.
+	static std::vector<std::unique_ptr<LoadedPlugin>> g_stuckRecords;
 	static CRITICAL_SECTION g_pluginLock;
 	static bool g_managerInitialized = false;
 	static bool   g_startupComplete    = false;
@@ -429,10 +431,28 @@ namespace PluginManager
 	// still uses a record. Only read or written with g_pluginLock held.
 	static int g_recordsInUse = 0;
 
+	// The one way a plugin DLL is freed. listed is the plugin's self if its DLL
+	// was given to PluginDllLoaded, else null. It leaves that list after
+	// whileIdle, just before the free, with no plugin call running or able to
+	// start. False: the DLL stays mapped (PluginCallGate::FreeWhenIdle), and
+	// listed.
+	static bool FreePluginDll(HMODULE module, const IPluginSelf* listed, const char* name, DWORD waitMs,
+	                          const std::function<void()>& whileIdle = {})
+	{
+		return PluginCallGate::FreeWhenIdle(module, name, waitMs, [listed, &whileIdle]
+		{
+			if (whileIdle)
+				whileIdle();
+			if (listed)
+				ModLoaderLogger::PluginDllGone(listed);
+		});
+	}
+
 	// Frees a DLL that never became a running plugin. Its DllMain has run, so
 	// another plugin may already have found it by name and be calling it.
-	// lockHeld: this thread holds g_pluginLock (once); it is released for the wait.
-	static void FreeRefused(HMODULE module, const std::wstring& path, bool lockHeld)
+	// listed as above. lockHeld: this thread holds g_pluginLock (once); it is
+	// released for the wait. False: it stays mapped.
+	static bool FreeRefused(HMODULE module, const IPluginSelf* listed, const std::wstring& path, bool lockHeld)
 	{
 		const std::string name = BaseFileNameA(path);
 		if (lockHeld)
@@ -442,7 +462,8 @@ namespace PluginManager
 		}
 		// No record keeps the module, so nothing can free it later, and a later
 		// load of this path would get this copy again.
-		if (!PluginCallGate::FreeWhenIdle(module, name.c_str()))
+		const bool freed = FreePluginDll(module, listed, name.c_str(), PluginCallGate::kWaitTimeoutMs);
+		if (!freed)
 		{
 			ModLoaderLogger::LogWarn(L"[PluginManager] '%S': %S", name.c_str(), kRefusedStaysNote);
 			ShowCrashToast(name, kRefusedStaysNote);
@@ -452,6 +473,7 @@ namespace PluginManager
 			EnterCriticalSection(&g_pluginLock);
 			--g_recordsInUse;
 		}
+		return freed;
 	}
 
 	// A record with no code, its plugin turned off or uninstalled. A
@@ -650,7 +672,7 @@ namespace PluginManager
 		if (!getInfo || !init || !shutdown)
 		{
 			ModLoaderLogger::LogMessage(L"Plugin missing required exports: %s", rec.fileName.c_str());
-			FreeRefused(hModule, rec.fileName, lockHeld);
+			FreeRefused(hModule, nullptr, rec.fileName, lockHeld);
 #ifdef MODLOADER_CLIENT_BUILD
 			EnterCriticalSection(&g_pluginLock);
 			s_notPlugins.insert(LowerCase(rec.fileName));
@@ -677,7 +699,7 @@ namespace PluginManager
 			{
 				ModLoaderLogger::LogMessage(L"Plugin GetPluginInfo returned nullptr: %s", rec.fileName.c_str());
 			}
-			FreeRefused(hModule, rec.fileName, lockHeld);
+			FreeRefused(hModule, nullptr, rec.fileName, lockHeld);
 			if (why) why->kind = LoadFailure::Crashed;
 			return false;
 		}
@@ -713,7 +735,7 @@ namespace PluginManager
 			}
 			// info points into the plugin's own image, so read it before the free.
 			if (why) { why->kind = LoadFailure::OutOfDate; why->interfaceVersion = info->interfaceVersion; }
-			FreeRefused(hModule, rec.fileName, lockHeld);
+			FreeRefused(hModule, nullptr, rec.fileName, lockHeld);
 			return false;
 		}
 
@@ -742,7 +764,7 @@ namespace PluginManager
 			rec.isOutOfDate          = true;
 			rec.needsModLoaderUpdate = false;
 			if (why) { why->kind = LoadFailure::OffBuild; why->detail = refusal; }
-			FreeRefused(hModule, rec.fileName, lockHeld);
+			FreeRefused(hModule, nullptr, rec.fileName, lockHeld);
 			return false;
 		}
 
@@ -768,7 +790,7 @@ namespace PluginManager
 			rec.cachedVersion = info->version ? info->version : "";
 			rec.cachedAuthor  = info->author  ? info->author  : "";
 			rec.isWrongTarget = true;
-			FreeRefused(hModule, rec.fileName, lockHeld);
+			FreeRefused(hModule, nullptr, rec.fileName, lockHeld);
 			if (why) why->kind = LoadFailure::WrongTarget;
 			return false;
 		}
@@ -783,7 +805,7 @@ namespace PluginManager
 			rec.cachedVersion = info->version ? info->version : "";
 			rec.cachedAuthor  = info->author  ? info->author  : "";
 			if (why) { why->kind = LoadFailure::Refused; why->detail = refusal; }
-			FreeRefused(hModule, rec.fileName, lockHeld);
+			FreeRefused(hModule, nullptr, rec.fileName, lockHeld);
 			return false;
 		}
 
@@ -1110,7 +1132,6 @@ namespace PluginManager
 	// what happened.
 	static void ForgetEntryPoints(LoadedPlugin& plugin)
 	{
-		ModLoaderLogger::PluginDllGone(&plugin.self);
 		plugin.hModule   = nullptr;
 		plugin.info      = nullptr;
 		plugin.getInfo   = nullptr;
@@ -1182,7 +1203,7 @@ namespace PluginManager
 			const HMODULE refused = plugin.hModule;
 			ForgetEntryPoints(plugin);
 			if (refused)
-				FreeRefused(refused, plugin.fileName, true);
+				FreeRefused(refused, &plugin.self, plugin.fileName, true);
 			ModLoaderLogger::LogError(
 				L"Plugin '%S' was NOT loaded: one or more of its hooks could not be resolved.",
 				plugin.cachedName.c_str());
@@ -1734,7 +1755,7 @@ namespace PluginManager
 		p.isUnloading = true;   // the record stays ours while the lock is out
 		LeaveCriticalSection(&g_pluginLock);
 		// Again before the free: a call that was still running may have registered more.
-		const bool freed = PluginCallGate::FreeWhenIdle(p.hModule, p.cachedName.c_str(), waitMs,
+		const bool freed = FreePluginDll(p.hModule, &p.self, p.cachedName.c_str(), waitMs,
 			[&p] { ForgetRegistrations(p); });
 		EnterCriticalSection(&g_pluginLock);
 		p.isUnloading  = false;
@@ -1742,7 +1763,6 @@ namespace PluginManager
 		if (!freed)
 			return false;
 
-		ModLoaderLogger::PluginDllGone(&p.self);
 		p.hModule = nullptr;
 		p.info    = nullptr;
 		p.wire    = WireCompat::Decl{};
@@ -2553,7 +2573,10 @@ namespace PluginManager
 						BaseFileNameA(nameHolder->fileName) + "). Remove or rename one of the two files.";
 					outResults->push_back(std::move(r));
 				}
-				FreeRefused(added.hModule, path, true);
+				// A DLL that stays mapped stays listed, by the address of its
+				// name, which no later record may get.
+				if (!FreeRefused(added.hModule, &added.self, path, true))
+					g_stuckRecords.push_back(std::move(g_loadedPlugins.back()));
 				g_loadedPlugins.pop_back();
 				continue;
 			}

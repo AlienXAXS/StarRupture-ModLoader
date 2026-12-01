@@ -69,9 +69,9 @@ namespace ModLoaderLogger
 	// text as its buffer holds.
 	float ReadFloatFromText(const std::string& text);
 
-	// The plugin manager lists each plugin from when its DLL is loaded until that
-	// DLL is no longer its own, so that the two calls below can tell plugins of
-	// one name apart. self is the loader's own for the plugin. PluginDllGone
+	// The plugin manager lists each plugin from when its record gets a DLL until
+	// just before it frees that DLL, so that the two calls below can tell plugins
+	// of one name apart. A DLL it does not free, or cannot free yet, stays listed. self is the loader's own for the plugin. PluginDllGone
 	// comes after the plugin's last ForgetPluginSchema.
 	void PluginDllLoaded(const IPluginSelf* self, HMODULE module);
 	void PluginDllGone(const IPluginSelf* self);

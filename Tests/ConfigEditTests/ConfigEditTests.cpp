@@ -1925,7 +1925,7 @@ static void Test_UnloadPathsPurgeCallbacks()
     // call running, in case a running call registered more.
     const std::string freeShutDown = FunctionBody(src, "static bool FreeShutDownPlugin(LoadedPlugin& p, DWORD waitMs)");
     const size_t forgetFirst = freeShutDown.find("ForgetRegistrations(p);");
-    const size_t gated       = freeShutDown.find("PluginCallGate::FreeWhenIdle(");
+    const size_t gated       = freeShutDown.find("FreePluginDll(p.hModule, &p.self,");
     CHECK(forgetFirst != std::string::npos);
     CHECK(gated != std::string::npos);
     CHECK(forgetFirst < gated);
@@ -1974,6 +1974,24 @@ static void Test_UnloadPathsPurgeCallbacks()
     CHECK(refusedDrop < refusedEntry);
     CHECK(refusedEntry < refusedFree);
     CHECK(init.find("ForgetPluginSchema(") == std::string::npos);   // one drop, in ForgetRegistrations
+
+    // Every free goes through FreePluginDll, which takes the DLL off the
+    // config manager's list only once the free goes ahead, after whileIdle.
+    const std::string freeDll = FunctionBody(src, "static bool FreePluginDll(");
+    const size_t gate     = freeDll.find("PluginCallGate::FreeWhenIdle(");
+    const size_t idleStep = freeDll.find("whileIdle();", gate);
+    CHECK(gate != std::string::npos && idleStep != std::string::npos);
+    CHECK(freeDll.find("PluginDllGone(listed)", idleStep) != std::string::npos);
+    const auto uses = [&src](const std::string& call)
+    {
+        size_t count = 0;
+        for (size_t at = src.find(call); at != std::string::npos; at = src.find(call, at + 1))
+            ++count;
+        return count;
+    };
+    CHECK(uses("PluginCallGate::FreeWhenIdle(") == 1);
+    CHECK(uses("PluginDllGone(") == 1);
+    CHECK(uses("FreeLibrary(") == 0);
 
     // The schema lookups made for one plugin ask by the plugin and its DLL.
     CHECK(init.find("UI::ModLoaderWindow::LoadBlockingStateForPlugin(&plugin.self, plugin.hModule);")

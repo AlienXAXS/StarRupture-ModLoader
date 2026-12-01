@@ -303,7 +303,7 @@ static void Test_UnloadPathsPurgePanels()
     // call running, in case a running call registered more.
     const std::string freeShutDown = FunctionBody(src, "static bool FreeShutDownPlugin(LoadedPlugin& p, DWORD waitMs)");
     const size_t forgetFirst = freeShutDown.find("ForgetRegistrations(p);");
-    const size_t gated       = freeShutDown.find("PluginCallGate::FreeWhenIdle(");
+    const size_t gated       = freeShutDown.find("FreePluginDll(p.hModule, &p.self,");
     CHECK(forgetFirst != std::string::npos);
     CHECK(gated != std::string::npos);
     CHECK(forgetFirst < gated);

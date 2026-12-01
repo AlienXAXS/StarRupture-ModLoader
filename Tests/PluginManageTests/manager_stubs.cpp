@@ -163,9 +163,12 @@ namespace ModLoaderLogger
 	}
 	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE module)
 	{
+		// As in the config manager: what was declared for no module is not shown
+		// to be anyone's, so it counts only while one listed plugin has the name.
+		const bool shared = ListedAs(self->name) > 1;
 		for (auto it = g_schemas.rbegin(); it != g_schemas.rend(); ++it)
 		{
-			if (IsFor(*it, self, module))
+			if (IsFor(*it, self, module) && (it->module || !shared))
 				return it->schema;
 		}
 		return nullptr;
