@@ -605,6 +605,8 @@ choice from a list, with an optional range), plus any state it saves by itself; 
 missing game function or member turns off that feature and not the whole plugin, and look game
 functions and members up by key in the loader's version object map (v map), which maps each game version's objects (functions, fields,
 sizes) for easy access ([VersionMap.md](VersionMap.md)).
+Plugins can also list, read and change the settings other plugins declare, and hear when one of their
+own settings is changed through the loader (interface v85, client and dedicated server).
 <sup>[✦](#msantoro12)</sup>
 
 | Guide | Covers |
