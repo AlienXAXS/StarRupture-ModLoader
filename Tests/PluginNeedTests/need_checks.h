@@ -49,6 +49,7 @@ NEED_MEMBER_CHECK(IPluginHooks,         Images,                         77, 192)
 NEED_MEMBER_CHECK(IModLoaderImGui,      DL_AddTexturedTriangles,        78, 2048)
 NEED_MEMBER_CHECK(IPluginHooks,         HostRules,                      79, 200)
 NEED_MEMBER_CHECK(IPluginHooks,         Registry,                       80, 208)
+NEED_MEMBER_CHECK(IPluginHooks,         ConfigAdmin,                    85, 216)
 NEED_MEMBER_CHECK(IPluginNetworkChannel, GetServerAddress,              80, 128)
 NEED_MEMBER_CHECK(IPluginNetworkChannel, GetHostRulesState,             81, 136)
 NEED_MEMBER_CHECK(IPluginNetworkChannel, IsDeniedByHost,                82, 144)
@@ -67,7 +68,7 @@ static_assert(sizeof(IModLoaderImGui)       == (NEED >= 78 ? 2056 : NEED >= 74 ?
 static_assert(sizeof(IPluginGameMenu)       == (NEED >= 74 ? 64 : 40),                                            "IPluginGameMenu size");
 static_assert(sizeof(IPluginUIEvents)       == (NEED >= 75 ? 144 : 128),                                          "IPluginUIEvents size");
 static_assert(sizeof(IPluginNetworkChannel) == (NEED >= 83 ? 168 : NEED >= 82 ? 152 : NEED >= 81 ? 144 : NEED >= 80 ? 136 : 128),     "IPluginNetworkChannel size");
-static_assert(sizeof(IPluginHooks)          == (NEED >= 80 ? 216 : NEED >= 79 ? 208 : NEED >= 77 ? 200 : 192),     "IPluginHooks size");
+static_assert(sizeof(IPluginHooks)          == (NEED >= 85 ? 224 : NEED >= 80 ? 216 : NEED >= 79 ? 208 : NEED >= 77 ? 200 : 192), "IPluginHooks size");
 
 // A PluginMapFlags bit, so it is there at every level, 72 included, and changes
 // no table above. It shares mapFlags with the map flag and the reload settings

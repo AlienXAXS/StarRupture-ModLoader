@@ -22,6 +22,7 @@
 #include "hooks/game/mass_spawner_deactivate/mass_spawner_deactivate.h"
 #include "hooks/game/mass_do_spawning/mass_do_spawning.h"
 #include "console/plugin_console.h"
+#include "config/config_admin.h"
 #include "plugins/pak_registry.h"
 #include "plugins/plugin_manager.h"
 #include "plugins/reload_policy.h"
@@ -1925,6 +1926,7 @@ namespace ModLoaderLogger
 		nullptr,             // v79 -- HostRules; filled in below by GetPluginHooks() next to
 		                     //        Network, and left null on generic builds
 		&g_pluginRegistry,   // v80 -- Registry; every build
+		nullptr,             // v85 -- ConfigAdmin; filled in below by GetPluginHooks() on every build
 	};
 	static bool g_networkChannelInitialized = false;
 
@@ -1941,6 +1943,11 @@ namespace ModLoaderLogger
 		// entry points resolved on this binary.
 		if (!g_pluginHooks.Pak)
 			g_pluginHooks.Pak = PakRegistry::GetInterface();
+
+		// The settings running plugins declare, for another plugin to list, read
+		// and change. Every build.
+		if (!g_pluginHooks.ConfigAdmin)
+			g_pluginHooks.ConfigAdmin = ConfigAdmin::Table();
 
 #ifdef MODLOADER_CLIENT_BUILD
 		// Rows in the game's own main menu / pause menu. Client only -- the

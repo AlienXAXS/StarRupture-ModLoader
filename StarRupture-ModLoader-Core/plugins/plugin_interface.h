@@ -24,7 +24,8 @@
 //   before OnPluginLoadHooks and PluginInit. Ask for a newer member through its PluginOpt accessor
 //   (PluginOptRegistry, PluginOptImages, PluginOptHostRules, PluginOptDL_AddTexturedTriangles,
 //   PluginOptServerAddress, PluginOptHostRulesState, PluginOptHostDenied, PluginOptSendToServerPlugin,
-//   PluginOptSendToClientPlugin, PluginOptConfigOnChanged, PluginOptConfigOffChanged): it returns nullptr
+//   PluginOptSendToClientPlugin, PluginOptConfigOnChanged, PluginOptConfigOffChanged, PluginOptConfigAdmin):
+//   it returns nullptr
 //   unless the loader reported a level that has the member. Loaders
 //   below 80 never report, so on them every accessor above the plugin's need returns nullptr, even for a member
 //   that loader has. The plugin never reads past a loader's table.
@@ -1036,6 +1037,9 @@
 //      build has. Optional use needs no higher declared need: ask through
 //      PluginOptConfigOnChanged and PluginOptConfigOffChanged. No earlier
 //      member moves.
+//      Also appends IPluginHooks::ConfigAdmin after Registry, on every build:
+//      IPluginConfigAdmin lists, reads and changes the settings running plugins
+//      declare. Optional use asks through PluginOptConfigAdmin.
 // --- v85 ---
 //
 #define PLUGIN_INTERFACE_VERSION_MIN 70
@@ -4677,7 +4681,8 @@ struct IPluginHooks
 	IPluginConsole*        Console;         // v63 -- appended at end, do not relocate
 	IPluginGameMenu*       GameMenu;        // v64 -- client only, null on server/generic; appended at end, do not relocate
 	IPluginPak*            Pak;             // v67 -- all builds; appended at end, do not relocate
-	// Raise PLUGIN_NEEDS_INTERFACE to 77 to use Images, 79 for HostRules, 80 for Registry.
+	// Raise PLUGIN_NEEDS_INTERFACE to 77 to use Images, 79 for HostRules, 80 for Registry,
+	// 85 for ConfigAdmin.
 #if PLUGIN_NEEDS_INTERFACE >= 77
 	IPluginImages*         Images;          // v77 -- client only, null on server/generic; appended at end, do not relocate
 #endif
@@ -4686,6 +4691,9 @@ struct IPluginHooks
 #endif
 #if PLUGIN_NEEDS_INTERFACE >= 80
 	IPluginRegistry*       Registry;        // v80 -- every build; absent below v80; appended at end, do not relocate
+#endif
+#if PLUGIN_NEEDS_INTERFACE >= 85
+	IPluginConfigAdmin*    ConfigAdmin;     // v85 -- every build; absent below v85; appended at end, do not relocate
 #endif
 };
 
@@ -4698,6 +4706,9 @@ static_assert(offsetof(IPluginHooks, HostRules) == 200, "v79 starts where v77 en
 #endif
 #if PLUGIN_NEEDS_INTERFACE >= 80
 static_assert(offsetof(IPluginHooks, Registry)  == 208, "v80 starts where v79 ended");
+#endif
+#if PLUGIN_NEEDS_INTERFACE >= 85
+static_assert(offsetof(IPluginHooks, ConfigAdmin) == 216, "v85 starts where v80 ended");
 #endif
 
 // ---------------------------------------------------------------------------
@@ -4750,10 +4761,12 @@ static_assert(offsetof(IPluginNetworkChannel, SendPacketToClientPlugin) == PLUGI
 
 constexpr size_t PLUGIN_OPT_OFFSET_CONFIG_ON_CHANGED      = 80;     // IPluginConfig::RegisterOnChanged, v85
 constexpr size_t PLUGIN_OPT_OFFSET_CONFIG_OFF_CHANGED     = 88;     // IPluginConfig::UnregisterOnChanged, v85
+constexpr size_t PLUGIN_OPT_OFFSET_CONFIG_ADMIN           = 216;    // IPluginHooks::ConfigAdmin, v85
 static_assert(offsetof(IPluginConfig, ValidateConfig) == 72, "v70 layout");
 #if PLUGIN_NEEDS_INTERFACE >= 85
 static_assert(offsetof(IPluginConfig, RegisterOnChanged) == PLUGIN_OPT_OFFSET_CONFIG_ON_CHANGED, "optional offset: RegisterOnChanged");
 static_assert(offsetof(IPluginConfig, UnregisterOnChanged) == PLUGIN_OPT_OFFSET_CONFIG_OFF_CHANGED, "optional offset: UnregisterOnChanged");
+static_assert(offsetof(IPluginHooks, ConfigAdmin) == PLUGIN_OPT_OFFSET_CONFIG_ADMIN, "optional offset: ConfigAdmin");
 static_assert(sizeof(IPluginConfig) == 12 * sizeof(void*), "v85 layout");
 #else
 static_assert(sizeof(IPluginConfig) == 10 * sizeof(void*), "v70 layout");
@@ -4860,6 +4873,12 @@ inline PluginConfigOnChangedFunc PluginOptConfigOnChanged(const IPluginConfig* c
 inline PluginConfigOnChangedFunc PluginOptConfigOffChanged(const IPluginConfig* config)
 {
 	return (config && PluginHostHas(85)) ? PluginOptSlot<PluginConfigOnChangedFunc>(config, PLUGIN_OPT_OFFSET_CONFIG_OFF_CHANGED) : nullptr;
+}
+
+// IPluginHooks::ConfigAdmin. Null on an older loader.
+inline IPluginConfigAdmin* PluginOptConfigAdmin(const IPluginHooks* hooks)
+{
+	return (hooks && PluginHostHas(85)) ? PluginOptSlot<IPluginConfigAdmin*>(hooks, PLUGIN_OPT_OFFSET_CONFIG_ADMIN) : nullptr;
 }
 #endif
 
