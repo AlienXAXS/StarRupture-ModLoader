@@ -725,6 +725,46 @@ namespace
 		Expect(!source->Ready(), "settings: not ready after the manager shuts down");
 	}
 
+	// Each row named A as its one key, sorted, each followed by a space.
+	std::string KeysOfA(const std::vector<ConfigAdmin::Plugin>& rows)
+	{
+		std::vector<std::string> keys;
+		for (const ConfigAdmin::Plugin& row : rows)
+			if (row.name == "A" && row.settings.size() == 1)
+				keys.push_back(row.settings[0].key);
+		std::sort(keys.begin(), keys.end());
+		std::string text;
+		for (const std::string& key : keys)
+			text += key + " ";
+		return text;
+	}
+
+	// A.dll and A~new.dll both report the name A.
+	void SameNameSettings()
+	{
+		ConfigAdmin::Source* const source = RegisteredSettingsSource();
+		const HMODULE first = GetModuleHandleW((PluginsDir() + L"\\A.dll").c_str());
+		const HMODULE second = GetModuleHandleW((PluginsDir() + L"\\A~new.dll").c_str());
+		if (!source || !first || !second)
+		{
+			Expect(false, "same name: both plugins are loaded and the manager gave a source");
+			return;
+		}
+		const ConfigEntry firstEntry{ "General", "First", ConfigValueType::Integer, "1", "", 0.0f, 0.0f };
+		const ConfigEntry secondEntry{ "General", "Second", ConfigValueType::Integer, "2", "", 0.0f, 0.0f };
+		const ConfigSchema firstSchema{ &firstEntry, 1 };
+		const ConfigSchema secondSchema{ &secondEntry, 1 };
+		DeclareSchema("A", &firstSchema, first);
+		DeclareSchema("A", &secondSchema, second);
+
+		const std::string both = KeysOfA(source->Running());
+		Expect(both == "First Second ", "same name: each plugin is listed with its own schema, got " + both);
+
+		Ask(ManageOp::Disable, "A.dll", ManageResult::Done, "same name");
+		const std::string left = KeysOfA(source->Running());
+		Expect(left == "Second ", "same name: unloading one leaves the other's schema, got " + left);
+	}
+
 	struct Step { const char* name; void (*run)(); };
 	const Step kSteps[] = {
 		{ "disable", Disabling }, { "still-disabled", StillDisabled }, { "uninstall", Uninstalling },
@@ -735,6 +775,7 @@ namespace
 		{ "copied-back", CopiedBack }, { "duplicate-name", RestoreBesideACopy }, { "vortex", VortexDeployed },
 		{ "install", Installing },
 		{ "busy-call", BusyCall }, { "settings-rows", SettingsRows },
+		{ "same-name-settings", SameNameSettings },
 	};
 
 	struct Game
@@ -824,6 +865,7 @@ void RunManagerTests(const std::wstring& root, int& checks, int& failures)
 		{ { L"A", L"B", L"StuckC" }, { L"install" } },
 		{ { L"A", L"StuckC" }, { L"busy-call" } },
 		{ { L"A", L"B", L"StuckC" }, { L"settings-rows" } },
+		{ { L"A", L"A~new" }, { L"same-name-settings" } },
 	};
 
 	wchar_t self[MAX_PATH]{};

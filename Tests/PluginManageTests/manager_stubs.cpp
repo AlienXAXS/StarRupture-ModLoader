@@ -40,7 +40,6 @@
 
 #undef MoveFileExW
 
-#include <map>
 
 namespace
 {
@@ -49,7 +48,18 @@ namespace
 	int g_failSecond = 0;
 	const void* g_cutQuery = nullptr;
 	ConfigAdmin::Source* g_settingsSource = nullptr;
-	std::map<std::string, const ConfigSchema*> g_schemas;
+	struct Declared
+	{
+		std::string name;
+		HMODULE module; // null: for whichever plugin has the name
+		const ConfigSchema* schema;
+	};
+	std::vector<Declared> g_schemas;
+
+	bool IsFor(const Declared& declared, const IPluginSelf* self, HMODULE module)
+	{
+		return declared.name == self->name && (!declared.module || declared.module == module);
+	}
 }
 
 ConfigAdmin::Source* RegisteredSettingsSource()
@@ -57,9 +67,9 @@ ConfigAdmin::Source* RegisteredSettingsSource()
 	return g_settingsSource;
 }
 
-void DeclareSchema(const char* plugin, const ConfigSchema* schema)
+void DeclareSchema(const char* plugin, const ConfigSchema* schema, HMODULE module)
 {
-	g_schemas[plugin] = schema;
+	g_schemas.push_back({ plugin, module, schema });
 }
 
 namespace ConfigAdmin { void SetSource(Source* source) { g_settingsSource = source; } }
@@ -119,11 +129,18 @@ namespace ModLoaderLogger
 	IPluginHookScanner* GetPluginHookScanner() { return nullptr; }
 	unsigned SdkGlobalsCallsOnThisThread() { return 0; }
 	void ForgetPluginCallbacks(HMODULE) {}
-	void ForgetPluginSchema(const IPluginSelf* self, HMODULE) { g_schemas.erase(self->name); }
-	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE)
+	void ForgetPluginSchema(const IPluginSelf* self, HMODULE module)
 	{
-		const auto found = g_schemas.find(self->name);
-		return found != g_schemas.end() ? found->second : nullptr;
+		std::erase_if(g_schemas, [self, module](const Declared& declared) { return IsFor(declared, self, module); });
+	}
+	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE module)
+	{
+		for (auto it = g_schemas.rbegin(); it != g_schemas.rend(); ++it)
+		{
+			if (IsFor(*it, self, module))
+				return it->schema;
+		}
+		return nullptr;
 	}
 }
 

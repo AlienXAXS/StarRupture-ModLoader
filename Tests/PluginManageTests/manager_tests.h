@@ -1,4 +1,5 @@
 #pragma once
+#include <windows.h>
 #include <string>
 #include <vector>
 
@@ -16,8 +17,8 @@ const void* RegisteredCutQuery();
 ConfigAdmin::Source* RegisteredSettingsSource();
 
 // What the config manager keeps after a plugin's InitializeFromSchema, until the
-// plugin manager drops it.
-void DeclareSchema(const char* plugin, const ConfigSchema* schema);
+// plugin manager drops it. With a module, only the plugin in that DLL gets it.
+void DeclareSchema(const char* plugin, const ConfigSchema* schema, HMODULE module = nullptr);
 
 // Copies the test and its plugin into a folder under root and runs the manager
 // steps there, one process per game start. Adds every start's checks to the

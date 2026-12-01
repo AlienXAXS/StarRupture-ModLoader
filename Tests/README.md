@@ -169,8 +169,8 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   the name and no schema gets none, and dropping one's schema leaves the other's. A copy of a
   plugin's `IPluginSelf` finds the same schema. One registered under a made-up name is found for a
   plugin only if it lies in that plugin's DLL, and goes when that DLL does. Every schema here is
-  in the test's own exe, and another module's handle stands for another DLL. That the plugin
-  manager asks for a plugin's own schema is checked by reading `plugin_manager.cpp`.
+  in the test's own exe, and another module's handle stands for another DLL. The plugin
+  manager's side is in PluginManageTests.
 
 Build it from the command line (it creates `ModLoader\Plugins\config` beside the exe, under
 `build\tests`, and removes its own INI files when it finishes):
@@ -871,8 +871,8 @@ it.
 
 The plugin manager (`manager_tests.cpp`) runs the loader's own `plugin_manager.cpp` against small test plugin DLLs
 (`ManageTestPlugin.vcxproj`, built along with the tests). The preload step, the network and the other loader parts
-it calls are stand-ins, and work meant for the game thread runs on the caller. There are 9 made-up game folders
-and 15 game starts, each start a process of its own, so a restart is a real one. It checks:
+it calls are stand-ins, and work meant for the game thread runs on the caller. There are 11 made-up game folders
+and 17 game starts, each start a process of its own, so a restart is a real one. It checks:
 
 - Disable, uninstall and restore through the same calls the Browse tab makes, which plugin code runs after each,
   and that file contents do not change.
@@ -892,6 +892,10 @@ and 15 game starts, each start a process of its own, so a restart is a real one.
   refused even when it carries the install fields; and a second install while one runs is refused with
   "Another mod is installing. Try again when it finishes." (the first install is held in its download while
   the second is asked for).
+- With two loaded plugins that report one name, the settings rows give each its own schema, and disabling one
+  leaves the other's. The config manager here is a stand-in that tells the two apart by the DLL the plugin manager
+  asks with. The lookup the Client build makes after a plugin starts, for its keybind blocking flags, goes to a
+  stand-in that does nothing, and is checked by reading `plugin_manager.cpp`.
 - While a plugin call has not returned, UNLOAD, RELOAD and Disable change nothing and ask for a retry (the
   unload notes never name RELOAD), a plugin disabled that way is refused a RELOAD with its reason in the plugin
   list, a plugin that cannot unload gets that reason instead, and UNLOAD works once
