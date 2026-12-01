@@ -201,9 +201,12 @@ is available.
   graphics at shutdown can finish. <sup>[✦](#msantoro12)</sup>
 - Unload removes the panels, widgets and callbacks the plugin registered, even ones it left
   behind.
-- If the overlay is still drawing its panel after about a second, the unload is skipped and the log
-  says so. The plugin is shut down and shows **Unloaded**, but its DLL stays mapped. **LOAD** or
-  **RELOAD** retries.
+- The loader never frees a plugin's DLL while a call into the plugin is running (a tick, a panel,
+  an HTTP handler, a console command or any other callback). If a call is still running after about
+  a second, the plugin is not unloaded, the log says so, and the plugin list asks you to press
+  **RELOAD** or **UNLOAD** again. If a call is still running after the plugin has shut down, the
+  plugin shows **Shut down** and its DLL stays mapped until you press **UNLOAD** or **RELOAD**
+  again (only **UNLOAD** if the plugin is disabled, uninstalled or may not be loaded right now).
 
 ### Load and unload settings
 

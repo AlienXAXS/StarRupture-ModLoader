@@ -63,6 +63,37 @@ Both `OnReceive<T>` and `OnServerReceive<T>` allow **one active handler per type
 plugin** (last registration wins). They return the raw callback pointer so you can
 `Unregister...` it in `PluginShutdown`.
 
+## Sending to one named plugin (interface v83)
+
+The plain sends carry your own plugin name, so they reach the handler of the plugin with that
+name on the other side. When the plugin on the other side has a different name, send to it by name:
+
+```cpp
+// client -> server plugin "OtherServerMod":
+int r = hooks->Network->SendPacketToServerPlugin(self, "OtherServerMod", "MyTag", data, size);
+// server -> one client's plugin "OtherClientMod":
+int r = hooks->Network->SendPacketToClientPlugin(playerController, self, "OtherClientMod", "MyTag", data, size);
+```
+
+The packet reaches the handler the target registered for that tag (`RegisterServerMessageHandler`
+or `RegisterMessageHandler`). The receiver is not told who sent it, so put that in the payload
+if it matters. Call them from the game thread, and raise `PLUGIN_NEEDS_INTERFACE` to 83. The
+return value says what happened:
+
+| Value | Meaning |
+|---|---|
+| 1 | Queued. This does not promise the target registered a handler. |
+| 0 | Not ready (no connection, `IsServerReady()` false, or the client has not reported its plugins yet). |
+| -1 | The other side does not have that plugin loaded. |
+| -2 | Bad arguments, nothing sent (empty or over-long name or tag, a name with ':' or starting with '$', size over 65536). |
+| -3 | Wrong side: `SendPacketToServerPlugin` on the server, or `SendPacketToClientPlugin` on a client. |
+
+A server sends connected players its plugin list again about a second after its plugins change,
+so a plugin it loads later can be reached without a rejoin. A loader older than 83 does not have
+these calls. To load on it anyway, declare `PLUGIN_OPTIONAL_INTERFACE` 83 and use
+`PluginOptSendToServerPlugin(hooks->Network)` and `PluginOptSendToClientPlugin(hooks->Network)`,
+which return null there.
+
 ## Large payloads (fragmentation)
 
 As of interface **v50**, the loader transparently splits any payload larger than a

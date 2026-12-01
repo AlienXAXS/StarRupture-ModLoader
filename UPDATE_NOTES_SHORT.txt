@@ -1,3 +1,5 @@
+Safer auto-updates: only from expected places, and never to an older version
+Safer RELOAD and UNLOAD: a plugin is not freed while it is running
 Browse tab: turn plugins off, uninstall them, and restore them
 Plugin authors: plugins can now check each other, the server's address and the plugin catalog
 Vortex users: the mod loader can now remind you how to keep an update
