@@ -69,6 +69,8 @@ namespace Hooks::Input
         TestDoubles::rebindCalls.push_back({ pluginName, settingId, oldCombo, newCombo, Joined(otherSettings) });
     }
 
+    bool HasKeybindPending(const char*) { return true; }
+
     bool KeybindNeedsReload(const char* pluginName, const char* settingId, bool blank,
                             const std::vector<KeybindSetting>& otherSettings)
     {

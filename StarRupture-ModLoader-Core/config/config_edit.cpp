@@ -127,8 +127,10 @@ namespace ConfigEdit
                 if (e.type != ConfigValueType::Keybind || !e.section || !e.key) continue;
                 if (_stricmp(e.section, section) == 0 && _stricmp(e.key, key) == 0) continue;
 
+                // A key the ini lacks reads as the default to the plugin too.
                 char value[sizeof(Entry::value)] = {};
-                Get(pluginName, e.section, e.key, value, sizeof(value));
+                if (!Get(pluginName, e.section, e.key, value, sizeof(value)) && e.defaultValue)
+                    strncpy_s(value, e.defaultValue, _TRUNCATE);
                 others.push_back({SettingId(e.section, e.key), value});
             }
             return others;
@@ -387,9 +389,13 @@ namespace ConfigEdit
         const ConfigEntry* entry = FindSchemaEntry(ModLoaderLogger::GetPluginSchema(pluginName), section, key);
         if (entry && entry->type == ConfigValueType::Keybind)
         {
+            // With the key missing from the ini (it could not be written, or
+            // was taken out since), the plugin read the default and is on it.
             char oldValue[256] = {};
             if (wasOnDisk)
                 snprintf(oldValue, sizeof(oldValue), "%ls", onDisk);
+            else if (entry->defaultValue)
+                strncpy_s(oldValue, entry->defaultValue, _TRUNCATE);
 
             // Transfer blocking state from the old combo to the new one.
             // Read from INI (the ground truth) rather than the runtime map so this
@@ -412,10 +418,18 @@ namespace ConfigEdit
     {
         if (!pluginName || !section || !key) return false;
 
+        // Asked for every keybind row every frame, so build nothing unless
+        // something of this plugin's could need the answer.
+        if (!Hooks::Input::HasKeybindPending(pluginName)) return false;
+
         char value[sizeof(Entry::value)] = {};
-        Get(pluginName, section, key, value, sizeof(value));
-        return Hooks::Input::KeybindNeedsReload(pluginName, SettingId(section, key).c_str(), !value[0],
-                                                OtherKeybinds(pluginName, section, key));
+        const bool blank = Get(pluginName, section, key, value, sizeof(value)) && !value[0];
+
+        // The other entries only matter for a blank one.
+        std::vector<Hooks::Input::KeybindSetting> others;
+        if (blank)
+            others = OtherKeybinds(pluginName, section, key);
+        return Hooks::Input::KeybindNeedsReload(pluginName, SettingId(section, key).c_str(), blank, others);
     }
 
     bool GetBlocking(const char* pluginName, const char* section, const char* key)

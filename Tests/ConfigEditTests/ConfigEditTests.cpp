@@ -599,7 +599,7 @@ static void Test_KeybindSettingsReachTheRegistry()
         CHECK_STR(TestDoubles::reloadQueries[0].others, "Lamp|FlashKey=F9;");
         CHECK_STR(TestDoubles::reloadQueries[1].settingId, "Lamp|FlashKey");
         CHECK(!TestDoubles::reloadQueries[1].blank);
-        CHECK_STR(TestDoubles::reloadQueries[1].others, "Panel|OpenKey=;");
+        CHECK_STR(TestDoubles::reloadQueries[1].others, "");   // not needed
     }
 
     TestDoubles::ResetRecordedCalls();
