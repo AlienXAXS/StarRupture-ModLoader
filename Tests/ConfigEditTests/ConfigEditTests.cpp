@@ -770,68 +770,139 @@ static std::string Shown(const TextPlugin& plugin, const char* key)
 }
 
 // A UTF-16 ini is only read as one while IsTextUnicode accepts the whole file,
-// so values that would end that are refused.
+// so values and names that would end that are refused.
 static void Test_Utf16IniStaysReadable()
 {
     const std::wstring file = L"[S]\r\nA=first\r\nV=old\r\nZ=last\r\n";
+    const std::wstring noV = L"[S]\r\nA=first\r\nZ=last\r\n";
     const TextPlugin plugin("ConfigEditText_unread");
     const std::wstring path = IniPath(plugin.name.c_str());
     auto utf8 = [](const std::wstring& text)
     {
-        char out[64] = {};
+        char out[128] = {};
         WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out, sizeof(out), nullptr, nullptr);
         return std::string(out);
     };
-    auto refused = [&](const std::wstring& value)
+    struct Entry { std::wstring section, key, value; };
+    auto value = [](const std::wstring& text) { return Entry{ L"S", L"V", text }; };
+    auto put = [&](const Entry& entry)
     {
-        plugin.Put(Utf16File(file));
-        const std::string bytes = plugin.Bytes();
-        return !plugin.self.config->WriteString(&plugin.self, "S", "V", utf8(value).c_str()) &&
-            plugin.Bytes() == bytes;
+        plugin.Put(Utf16File(entry.section == L"S" && entry.key == L"V" ? file : noV));
     };
-    // What the profile API does to the file when nothing stops it.
-    auto damages = [&](const std::wstring& value)
+    auto write = [&](const Entry& entry)
     {
-        plugin.Put(Utf16File(file));
-        WritePrivateProfileStringW(L"S", L"V", value.c_str(), path.c_str());
+        return plugin.self.config->WriteString(&plugin.self, utf8(entry.section).c_str(),
+            utf8(entry.key).c_str(), utf8(entry.value).c_str());
+    };
+    auto refused = [&](const Entry& entry)
+    {
+        put(entry);
+        const std::string bytes = plugin.Bytes();
+        return !write(entry) && plugin.Bytes() == bytes;
+    };
+    // The other keys read as they were and the file is still taken as UTF-16.
+    auto intact = [&]()
+    {
         wchar_t first[16] = {}, last[16] = {};
         GetPrivateProfileStringW(L"S", L"A", L"", first, ARRAYSIZE(first), path.c_str());
         GetPrivateProfileStringW(L"S", L"Z", L"", last, ARRAYSIZE(last), path.c_str());
         const std::string bytes = plugin.Bytes();
-        return wcscmp(first, L"first") != 0 || wcscmp(last, L"last") != 0 ||
-            !IsTextUnicode(bytes.data(), static_cast<int>(bytes.size()), nullptr);
+        return wcscmp(first, L"first") == 0 && wcscmp(last, L"last") == 0 &&
+            IsTextUnicode(bytes.data(), static_cast<int>(bytes.size()), nullptr);
     };
-
-    // U+0A0D, U+FFFE and U+FFFF alone, first, in the middle and last; the rest
-    // of U+0A00 to U+0AFF alone and last.
-    std::vector<std::wstring> values;
-    for (const wchar_t c : { L'\x0A0D', L'\xFFFE', L'\xFFFF' })
+    // What the profile API does to the file when nothing stops it.
+    auto damages = [&](const Entry& entry)
+    {
+        put(entry);
+        WritePrivateProfileStringW(entry.section.c_str(), entry.key.c_str(), entry.value.c_str(), path.c_str());
+        return !intact();
+    };
+    // Written, and read back without the spaces and tabs the profile API drops
+    // from the end.
+    auto allowed = [&](const Entry& entry)
+    {
+        put(entry);
+        if (!write(entry) || !intact())
+            return false;
+        std::wstring expected = entry.value;
+        while (!expected.empty() && (expected.back() == L' ' || expected.back() == L'\t'))
+            expected.pop_back();
+        wchar_t read[128] = {};
+        GetPrivateProfileStringW(entry.section.c_str(), entry.key.c_str(), L"<none>", read,
+            ARRAYSIZE(read), path.c_str());
+        return expected == read;
+    };
+    auto fourPlaces = [](wchar_t c)
     {
         const std::wstring one(1, c);
-        for (const std::wstring& value : { one, one + L"abcd", L"ab" + one + L"cd", L"abcd" + one })
-            values.push_back(value);
-    }
+        return std::vector<std::wstring>{ one, one + L"abcd", L"ab" + one + L"cd", L"abcd" + one };
+    };
+
+    std::vector<Entry> cases;
+    // U+0A0D, U+FFFE and U+FFFF anywhere in a value, a key or a section name.
+    for (const wchar_t c : { L'\x0A0D', L'\xFFFE', L'\xFFFF' })
+        for (const std::wstring& text : fourPlaces(c))
+        {
+            cases.push_back(value(text));
+            cases.push_back({ L"S", text, L"val" });
+            cases.push_back({ text, L"V", L"val" });
+        }
+    // The rest of U+0A00 to U+0AFF: last in a value (alone too), and directly
+    // before U+200D, U+4E0D or U+0D0D in a value, a key or a section name.
     for (int c = 0x0A00; c <= 0x0AFF; ++c)
     {
         if (c == 0x0A0D)
             continue;
         const std::wstring one(1, static_cast<wchar_t>(c));
-        values.push_back(one);
-        values.push_back(L"abcd" + one);
+        cases.push_back(value(one));
+        cases.push_back(value(L"abcd" + one));
+        for (const wchar_t partner : { L'\x200D', L'\x4E0D', L'\x0D0D' })
+        {
+            const std::wstring pair = one + partner;
+            cases.push_back(value(L"ab " + pair + L" cd"));
+            cases.push_back({ L"S", L"k" + pair + L"q", L"val" });
+            cases.push_back({ L"k" + pair + L"q", L"V", L"val" });
+        }
     }
+    // A Gujarati and a Gurmukhi virama before U+200D, and a Gurmukhi letter
+    // before U+4E0D.
+    cases.push_back(value(L"\x0AB0\x0ACD\x200D\x0AAF \x0AB8\x0ABE ok"));
+    cases.push_back(value(L"\x0A15\x0A4D\x200D\x0A30 ok"));
+    cases.push_back(value(L"\x0A15\x4E0D ok"));
+
     int damaging = 0, stored = 0;
-    for (const std::wstring& value : values)
+    for (const Entry& entry : cases)
     {
-        damaging += damages(value) ? 1 : 0;
-        stored += refused(value) ? 0 : 1;
+        damaging += damages(entry) ? 1 : 0;
+        stored += refused(entry) ? 0 : 1;
     }
-    CHECK(values.size() == 522);
-    CHECK(damaging == 522);
+    const int total = static_cast<int>(cases.size());
+    printf("    refused cases: %d, damaging %d, stored %d\n", total, damaging, stored);
+    CHECK(total == 12 * 3 + 255 * 11 + 3);
+    CHECK(damaging == total);
     CHECK(stored == 0);
 
-    // Spaces and tabs after the last character do not count.
-    CHECK(refused(L"ab\x0A00 "));
-    CHECK(refused(L"ab\x0A01\t \t"));
+    cases.clear();
+    // Spaces and tabs after a unit in U+0A00 to U+0AFF.
+    for (int c = 0x0A00; c <= 0x0AFF; ++c)
+        if (c != 0x0A0D)
+            for (const wchar_t* blanks : { L" ", L"\t", L" \t " })
+                cases.push_back(value(L"abcd" + std::wstring(1, static_cast<wchar_t>(c)) + blanks));
+    // Such a unit ahead of an ordinary character, an emoji mid-value and last,
+    // nothing at all, and blanks after ordinary text.
+    for (const wchar_t* text : { L"ab\x0A15" L"cd", L"ab \xD83D\xDE00 cd", L"abcd \xD83D\xDE00", L"",
+                                 L"abcd  ", L"abcd\t" })
+        cases.push_back(value(text));
+    // Ordinary names, and a name ending in such a unit.
+    cases.push_back({ L"S", L"NewKey", L"val" });
+    cases.push_back({ L"New Section", L"V", L"val" });
+    cases.push_back({ L"S", L"k\x0A15", L"val" });
+    cases.push_back({ L"k\x0A15", L"V", L"val" });
+    int kept = 0;
+    for (const Entry& entry : cases)
+        kept += allowed(entry) ? 1 : 0;
+    printf("    allowed cases: %zu, kept %d\n", cases.size(), kept);
+    CHECK(kept == static_cast<int>(cases.size()));
 
     // A Config tab save is refused the same way.
     plugin.Put(Utf16File(file));
@@ -1139,6 +1210,29 @@ static void Test_FailedWriteKeepsStored()
     CHECK(TestDoubles::blockingCalls.empty());
 
     SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    TearDownBound(plugin);
+}
+
+// A key binding save a UTF-16 ini cannot take writes nothing and moves no key
+// binding.
+static void Test_Utf16RefusedKeySave()
+{
+    const TextPlugin plugin("ConfigEditText_refusedkey16");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    const std::string ascii = kBoundIni;
+    plugin.Put(Utf16File(std::wstring(ascii.begin(), ascii.end())));
+    BackdateFile(name);
+    const std::string bytes = plugin.Bytes();
+
+    ConfigEdit::SetLive(name, "Text", "Key", "F6\xef\xbf\xbf");  // U+FFFF
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK(plugin.Bytes() == bytes);
+    CHECK_STR(TableValue(plugin, "Key"), "F5");
+    CHECK_STR(LastNotice(), "Text.Key=F5");
+    CHECK(TestDoubles::rebindCalls.empty());
+    CHECK(TestDoubles::blockingCalls.empty());
+
     TearDownBound(plugin);
 }
 
@@ -1704,6 +1798,7 @@ int main()
     RunTest("ReformatBlankValues",          Test_ReformatBlankValues);
     RunTest("WriteReportsWhatItCannotStore", Test_WriteReportsWhatItCannotStore);
     RunTest("Utf16IniStaysReadable", Test_Utf16IniStaysReadable);
+    RunTest("Utf16RefusedKeySave",         Test_Utf16RefusedKeySave);
     RunTest("ConfigTabKeepsUtf16Text",      Test_ConfigTabKeepsUtf16Text);
     RunTest("ConfigTabSaveKeepsBytes",      Test_ConfigTabSaveKeepsBytes);
     RunTest("TextStoredAsUtf8Bytes",        Test_TextStoredAsUtf8Bytes);

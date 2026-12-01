@@ -177,21 +177,33 @@ namespace ModLoaderLogger
 		wchar_t value[1024];
 	};
 
-	// Values that can leave a UTF-16 ini no longer taken as one: any with U+0A0D,
-	// U+FFFE or U+FFFF, and any whose last character, spaces and tabs aside, is
-	// in U+0A00 to U+0AFF. These did that to a short ini when every BMP character
-	// was tried alone, first, in the middle and last in a value. IsTextUnicode
-	// judges the whole file, so the rule also refuses some values that a longer
-	// ini would keep, and it says nothing about values that mix several unusual
-	// characters.
-	static bool FitsUtf16Ini(const wchar_t* value)
+	// Whether text can leave a UTF-16 ini no longer taken as one: it has U+0A0D,
+	// U+FFFE or U+FFFF, or a unit in U+0A00 to U+0AFF directly before one whose
+	// low byte is 0x0D. next is what counts as following the last unit.
+	static bool CanEndUtf16(const wchar_t* text, wchar_t next)
 	{
-		if (wcspbrk(value, L"\x0A0D\xFFFE\xFFFF"))
-			return false;
-		size_t length = wcslen(value);
-		while (length > 0 && (value[length - 1] == L' ' || value[length - 1] == L'\t'))
-			--length;
-		return length == 0 || (value[length - 1] & 0xFF00) != 0x0A00;
+		if (wcspbrk(text, L"\x0A0D\xFFFE\xFFFF"))
+			return true;
+		for (; *text; ++text)
+		{
+			const wchar_t after = text[1] ? text[1] : next;
+			if ((*text & 0xFF00) == 0x0A00 && (after & 0x00FF) == 0x0D)
+				return true;
+		}
+		return false;
+	}
+
+	// The rule for what a UTF-16 ini takes, from trying writes to small files
+	// with the profile API. IsTextUnicode judges the whole file, so it also
+	// refuses some text that a longer ini would keep. It is not exact: hand-built
+	// mixes of byte-swapped control characters can get through. It does not cover
+	// the rewrite InitializeFromSchema makes at startup.
+	static bool FitsUtf16Ini(const IniText& text)
+	{
+		// A value is followed by the carriage return that ends its line, a name by
+		// '=' or ']', neither of which counts.
+		return !CanEndUtf16(text.section, L'\0') && !CanEndUtf16(text.key, L'\0') &&
+			!CanEndUtf16(text.value, L'\r');
 	}
 
 	// Fills out with what to write and returns Written if the INI at configPath can
@@ -208,7 +220,7 @@ namespace ModLoaderLogger
 
 		bool shutOut = false;
 		const bool fits = ReadsAsUtf16(ReadFileBytes(configPath, &shutOut))
-			? FitsUtf16Ini(out.value)
+			? FitsUtf16Ini(out)
 			: FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
 		if (fits)
 			return IniWrite::Written;

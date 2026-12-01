@@ -125,9 +125,13 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 - A plugin's `WriteString` returns false and leaves the file alone for a value it cannot store as
   given. In both kinds of ini the Config tab and a plugin's `ReadString` give the same text,
   whichever of them wrote it.
-- A UTF-16 ini cannot hold a value with U+0A0D, U+FFFE or U+FFFF, or one whose last character
-  (spaces and tabs aside) is in U+0A00 to U+0AFF, since those can stop it being read as UTF-16. The
-  test also checks that the profile API on its own damages a short ini with each of them.
+- A UTF-16 ini takes no value, key or section name with U+0A0D, U+FFFE or U+FFFF, or with a
+  unit in U+0A00 to U+0AFF directly before one whose low byte is 0x0D, since those can stop it
+  being read as UTF-16. At the end of a value, the carriage return that ends the line counts. The
+  test also checks that the profile API on its own damages a short ini with each refused case it
+  tries, and that the cases it allows are read back and leave the file readable. The rule was
+  measured on small files. It does not cover hand-built mixes of byte-swapped control characters
+  or the rewrite made when a schema is registered at startup.
 - A Config tab save that fails, because the file cannot hold the text or is read-only, changes
   nothing: the file, the tab and the last `OnConfigChanged` all give the stored value, no key
   binding moves and the Block toggle stays as it was. While another program holds the file, so it

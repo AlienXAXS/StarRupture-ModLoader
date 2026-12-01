@@ -26,9 +26,11 @@ namespace ModLoaderLogger
 	};
 
 	// IPluginConfig::WriteString for the plugin of that name, taking UTF-8. Nothing
-	// is written unless it returns Written. A UTF-16 INI cannot hold the few
-	// values that can stop it being read as UTF-16, any other INI takes only the
-	// characters of the system code page.
+	// is written unless it returns Written. In a UTF-16 INI a value, key or
+	// section name is refused if it could stop the file being read as UTF-16. That
+	// rule was measured on small files: hand-built mixes of byte-swapped control
+	// characters can get through, and it does not cover the startup rewrite. Any
+	// other INI takes only the characters of the system code page.
 	IniWrite WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
 	// What the named plugin's own ReadString would give for the file as it is
