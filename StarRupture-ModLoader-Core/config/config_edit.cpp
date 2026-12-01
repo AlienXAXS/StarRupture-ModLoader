@@ -481,7 +481,8 @@ namespace ConfigEdit
                 PassOnStored(pluginName, section, key, stored.c_str());
 
             // Noted last: a handler that writes back the value it is passed
-            // must not end the line.
+            // must not end the line. So the line also stays if the handler
+            // writes a different value while being told the stored one.
             NoteSaveError(pluginName, section, key, false, written);
             return;
         }
