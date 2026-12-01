@@ -1203,8 +1203,10 @@ struct IPluginLogger
 };
 
 // Told that one of the plugin's own settings changed. The text pointers are
-// valid only during the call. A change made on the loader's Config tab arrives
-// on the render thread.
+// valid only during the call. The call runs on the thread that made the change:
+// the render thread for the loader's Config tab, the game thread for
+// IPluginConfigAdmin::SetSetting. It can run while the plugin's own code runs on
+// another thread, PluginShutdown included.
 typedef void (*PluginConfigChangedCallback)(const char* section, const char* key, const char* newValue);
 
 struct IPluginConfig
@@ -1222,7 +1224,13 @@ struct IPluginConfig
 #if PLUGIN_NEEDS_INTERFACE >= 85
 	// v85, every build. Told when one of this plugin's own settings is changed
 	// through the loader; the plugin's own Write* calls tell nobody. Pass the
-	// IPluginSelf received in PluginInit. Safe to call from any thread.
+	// IPluginSelf received in PluginInit. Both are safe to call from any thread
+	// and from inside a callback. Registering the same callback again adds
+	// nothing. UnregisterOnChanged does not wait: a call already under way on
+	// another thread can still be running, or about to run, when it returns, so
+	// free nothing the callback uses on the strength of it. The loader keeps the
+	// plugin's DLL loaded while a callback is running, and drops its callbacks
+	// when it unloads the plugin.
 	void  (*RegisterOnChanged)(const IPluginSelf* self, PluginConfigChangedCallback callback);    // v85
 	void  (*UnregisterOnChanged)(const IPluginSelf* self, PluginConfigChangedCallback callback);  // v85
 #endif
@@ -4610,8 +4618,10 @@ static_assert(sizeof(IPluginRegistry)                        == 3 * sizeof(void*
 //
 // <type> is string, integer, float, boolean, keybind or choice. <flags> is "-"
 // or a comma list of secret, restart (a change takes effect after a restart),
-// readonly (it cannot be set here) and hasvalue (a secret that is not empty). A
-// secret's <value> is empty. <min> and <max> are "-" when there is no range.
+// readonly (it cannot be set here) and hasvalue (a secret whose value, as the
+// declaring plugin's ReadString gives it, is not empty; an ini without the key
+// gives the schema default). A secret's <default> and <value> are empty. <min>
+// and <max> are "-" when there is no range.
 // <choices> are joined with '|', "-" for any other type. <description> is the
 // text before the first '|', without its leading [secret] and [restart] tags. In
 // every text field a backslash, tab, CR and LF are written \\, \t, \r and \n:
@@ -4623,19 +4633,27 @@ static_assert(sizeof(IPluginRegistry)                        == 3 * sizeof(void*
 // "password", "apikey", "secret" or "token", or if it is a String whose key
 // ends in "key", all without regard to case.
 //
-// GetSetting gives one value, unescaped, as the owner's ReadString would.
+// GetSetting gives one value, unescaped, as the declaring plugin's ReadString
+// would. Into a smaller buffer it is cut as ReadString cuts it, never inside a
+// UTF-8 character.
 //
 // SetSetting returns 0 when it changed the value, 1 when it already was that
 // value, or a code below. An integer or float is compared as the number the
-// owner's ReadInt or ReadFloat gives, and stored text that is no number never
-// matches; anything else is compared as text.
-// The owner hears of a change through its change callbacks. A value is refused
+// declaring plugin's ReadInt or ReadFloat gives, and stored text that is no
+// number never matches; anything else is compared as text. For a secret it
+// never returns 1: any value it accepts returns 0, and a real set writes it and
+// tells of it as a change, so the answer does not show what is stored.
+// The declaring plugin hears of a change through its change callbacks. A value is refused
 // rather than adjusted: one outside its type or range, one with a control
 // character, a String of 768 bytes or more, one with a space at either end or
 // inside a pair of surrounding quotes, and one the plugin's ini cannot hold.
 // With PLUGIN_CONFIG_SET_CHECK_ONLY it answers as a real set would, writes
-// nothing and tells nobody (a failing write only shows on a real set). caller
-// is the calling plugin's own self.
+// nothing and tells nobody (a failing write only shows on a real set).
+//
+// caller is the calling plugin's own self, as PluginInit received it. The loader
+// only reads its name, to say in its log who made a change or a refused call.
+// Null is accepted and logged as "?". The pointer is not checked: pass the
+// plugin's own self or null.
 #define PLUGIN_CONFIG_SET_CHECK_ONLY 0x1u
 
 #define PLUGIN_CONFIG_ADMIN_NOT_READY    (-1)  // before the plugins have started

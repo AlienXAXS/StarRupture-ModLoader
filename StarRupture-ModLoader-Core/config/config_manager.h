@@ -31,6 +31,11 @@ namespace ModLoaderLogger
 	// Writes nothing.
 	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
+	// Fills a plugin's buffer of maxLen > 0 bytes, always terminated, as
+	// ReadString does: a value that does not fit is cut after a whole UTF-8
+	// character.
+	void CopyToPlugin(const std::string& value, char* out, int maxLen);
+
 	// Gives what the named plugin's own ReadString would, with a buffer large
 	// enough for the whole value and defaultValue as its default. Unlike a
 	// plugin's read, it adds nothing to the value cache.

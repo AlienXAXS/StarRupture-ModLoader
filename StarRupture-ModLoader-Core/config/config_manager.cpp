@@ -116,9 +116,7 @@ namespace ModLoaderLogger
 		return value;
 	}
 
-	// Fills a plugin's buffer of maxLen > 0 bytes, always terminated. A value
-	// that does not fit is cut after a whole UTF-8 character.
-	static void CopyToPlugin(const std::string& value, char* out, int maxLen)
+	void CopyToPlugin(const std::string& value, char* out, int maxLen)
 	{
 		size_t length = value.size();
 		if (length >= static_cast<size_t>(maxLen))

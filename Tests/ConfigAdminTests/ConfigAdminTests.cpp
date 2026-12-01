@@ -393,6 +393,19 @@ static void Test_WrongThread()
     CHECK(admin->SetSetting(other, "ThreadA", "Sec", "Value", "new", 0) == PLUGIN_CONFIG_ADMIN_WRONG_THREAD);
     CHECK(LinesStarting(L"W ") == 5);
 
+
+    // The names are the caller's: neither a long one nor many of them make what
+    // is remembered, or logged, grow without limit.
+    g_log.clear();
+    const std::string longName(1000, 'n');
+    CHECK(Got(longName.c_str(), "Sec", "Value") == "<code -7>");
+    CHECK(g_log.size() == 1 && g_log[0].size() < 200);
+    bool allRefused = true;
+    for (int i = 0; i < 500; ++i)
+        allRefused &= Got(("Flood" + std::to_string(i)).c_str(), "Sec", "Value") == "<code -7>";
+    CHECK(allRefused);
+    CHECK(LinesStarting(L"W ") <= 64);
+
     g_onGameThread = true;
     CHECK(!Logged(L"zzmark"));
     CHECK(FileBytes("ThreadA") == "[Sec]\r\nValue=old\r\n");
@@ -415,14 +428,18 @@ static void Test_List()
             S("Auth", "AdminPassword", ConfigValueType::String, "madeup-default", "The phrase"),
             S("Auth", "Extra", ConfigValueType::String, "", "[secret] More"),
             S("Auth", "SignKey", ConfigValueType::String, "", "Signs"),
+            S("Auth", "ApiToken", ConfigValueType::String, "madeup-token-default", "Emptied"),
+            S("Auth", "BackupSecret", ConfigValueType::String, "madeup-backup-default", "Left alone"),
             S("Main", "Flag", ConfigValueType::Boolean, "0", "[restart] On|ignored", 0.0f, 1.0f) } },
     };
-    NewIni("betaList", "[Main]\r\nZoom=2.000000\r\n[Auth]\r\nAdminPassword=madeup-phrase\r\nSignKey=madeup-sign\r\n");
+    NewIni("betaList", "[Main]\r\nZoom=2.000000\r\n[Auth]\r\nAdminPassword=madeup-phrase\r\nSignKey=madeup-sign\r\nApiToken=\r\n");
     NewIni("GammaList", "[S\\ec]\r\nK\tey=a\\b\tc\r\n");
     g_log.clear();
 
     const std::string listed = List();
-    // AdminPassword's default is shown as the schema has it; its value never is.
+    // A secret's default and value are both blank. hasvalue says that what the
+    // declaring plugin reads is not empty: ApiToken is emptied in the ini, and
+    // BackupSecret, which the ini lacks, reads as its default.
     const std::string expected =
         "format\t1\n"
         "kind\tconfig-settings\n"
@@ -431,9 +448,11 @@ static void Test_List()
         "setting\tbetaList\tMain\tCount\tinteger\trestart\t-\t-\t3\t3\t-\tHow many\n"
         "setting\tbetaList\tMain\tMode\tchoice\trestart\t-\t-\tSlow\tSlow\tSlow|Fast\tMode\n"
         "setting\tbetaList\tKeys\tOpen\tkeybind\treadonly\t-\t-\tF5\tF5\t-\tOpens it\n"
-        "setting\tbetaList\tAuth\tAdminPassword\tstring\tsecret,hasvalue\t-\t-\tmadeup-default\t\t-\tThe phrase\n"
+        "setting\tbetaList\tAuth\tAdminPassword\tstring\tsecret,hasvalue\t-\t-\t\t\t-\tThe phrase\n"
         "setting\tbetaList\tAuth\tExtra\tstring\tsecret\t-\t-\t\t\t-\tMore\n"
         "setting\tbetaList\tAuth\tSignKey\tstring\tsecret,hasvalue\t-\t-\t\t\t-\tSigns\n"
+        "setting\tbetaList\tAuth\tApiToken\tstring\tsecret\t-\t-\t\t\t-\tEmptied\n"
+        "setting\tbetaList\tAuth\tBackupSecret\tstring\tsecret,hasvalue\t-\t-\t\t\t-\tLeft alone\n"
         "setting\tbetaList\tMain\tFlag\tboolean\trestart\t-\t-\t0\t0\t-\tOn\n"
         "plugin\tGammaList\t2\\t0\\\\\n"
         "setting\tGammaList\tS\\\\ec\tK\\tey\tstring\t-\t-\t-\tde\\r\\nf\\\\\ta\\\\b\\tc\t-\tDesc\\twith\\\\slash\\nline\n"
@@ -451,7 +470,8 @@ static void Test_List()
     CHECK(ConfigAdmin::Table()->ListSettings(cut, sizeof(cut)) == static_cast<int>(expected.size()));
     CHECK(std::string(cut) == "format\t1\n");
 
-    CHECK(!Logged(L"madeup-phrase") && !Logged(L"madeup-sign"));
+    CHECK(listed.find("madeup") == std::string::npos);
+    CHECK(!Logged(L"madeup"));
 }
 
 static void Test_Get()
@@ -495,6 +515,23 @@ static void Test_Get()
     char cut[3] = { '#', '#', '#' };
     CHECK(admin->GetSetting("GetOne", "Sec", "Plain", cut, sizeof(cut)) == 5);
     CHECK(std::string(cut) == "he");
+
+    // The cut is where the declaring plugin's ReadString makes it, never inside
+    // a UTF-8 character. Accent is five bytes, its last character two of them.
+    for (int size = 1; size <= 6; ++size)
+    {
+        char given[8], own[8];
+        memset(given, '#', sizeof(given));
+        memset(own, '#', sizeof(own));
+        CHECK(admin->GetSetting("GetOne", "Sec", "Accent", given, size) == 5);
+        CHECK(owner->config->ReadString(owner, "Sec", "Accent", own, size, "d"));
+        CHECK(std::string(given) == own);
+        if (size == 5)
+            CHECK(std::string(given) == "caf");
+    }
+    char untouched = '#';
+    CHECK(admin->GetSetting("GetOne", "Sec", "Accent", &untouched, 0) == 5);
+    CHECK(untouched == '#');
 }
 
 static void Test_ReadsLeaveTheCacheAlone()
@@ -528,9 +565,10 @@ static void Test_Set()
         S("Sec", "Choice", ConfigValueType::Choice, "Slow", "Mode|Slow|Fast"),
         S("Sec", "Digits", ConfigValueType::Choice, "1.0", "N|1|1.0"),
         S("Sec", "Name", ConfigValueType::String, ""),
-        S("Sec", "Phrase", ConfigValueType::String, "", "[secret] The phrase") } } };
+        S("Sec", "Phrase", ConfigValueType::String, "", "[secret] The phrase"),
+        S("Sec", "Pin", ConfigValueType::Integer, "0", "[secret] A pin", 0.0f, 9999.0f) } } };
     const std::string ini = "[Sec]\r\nInt=5\r\nFloat=1.5\r\nBool=1\r\nChoice=fast\r\nDigits=1.0\r\n"
-                            "Name=1.0\r\nPhrase=\r\n";
+                            "Name=1.0\r\nPhrase=\r\nPin=1234\r\n";
     NewIni("SetOne", ini);
     const IPluginSelf* owner = SelfFor("SetOne");
     ConfigNotify::Register(owner, Heard);
@@ -576,10 +614,32 @@ static void Test_Set()
     CHECK(Set("SetOne", "Sec", "Name", "zzmark-name") == 0);
     CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
     CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase") == 0);
-    CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase") == 1);
     CHECK(OwnRead(owner, "Sec", "Phrase", "") == "zzmark-phrase");
     CHECK(Got("SetOne", "Sec", "Phrase") == "<code -5>");
     CHECK(LinesStarting(L"I [ConfigAdmin] TestCaller changed SetOne Sec.Phrase") == 1);
+
+    // Nor does the answer say whether a secret holds a value already: the one it
+    // has gets the answer any other would, and a real set is written, told and
+    // logged like any change. A bad value is refused as ever.
+    g_heard.clear();
+    const std::string held = FileBytes("SetOne");
+    CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("SetOne", "Sec", "Pin", "1234", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("SetOne", "Sec", "Pin", "4321", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(g_heard.empty() && FileBytes("SetOne") == held);
+    CHECK(Set("SetOne", "Sec", "Phrase", "zzmark-phrase") == 0);
+    CHECK(Set("SetOne", "Sec", "Pin", "1234") == 0);
+    CHECK((g_heard == std::vector<std::string>{ "Sec.Phrase=zzmark-phrase", "Sec.Pin=1234" }));
+    CHECK(LinesStarting(L"I [ConfigAdmin] TestCaller changed SetOne Sec.Phrase") == 2);
+    CHECK(LinesStarting(L"I [ConfigAdmin] TestCaller changed SetOne Sec.Pin") == 1);
+    for (const unsigned flags : { PLUGIN_CONFIG_SET_CHECK_ONLY, 0u })
+    {
+        CHECK(Set("SetOne", "Sec", "Pin", "10000", flags) == PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+        CHECK(Set("SetOne", "Sec", "Phrase", "zzmark\n", flags) == PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    }
+    CHECK(SetFileAttributesW(IniFile("SetOne").c_str(), FILE_ATTRIBUTE_READONLY));
+    CHECK(Set("SetOne", "Sec", "Pin", "1234") == PLUGIN_CONFIG_ADMIN_WRITE_FAILED);
+    SetFileAttributesW(IniFile("SetOne").c_str(), FILE_ATTRIBUTE_NORMAL);
     CHECK(!Logged(L"zzmark"));
 
     ConfigNotify::Forget(owner);

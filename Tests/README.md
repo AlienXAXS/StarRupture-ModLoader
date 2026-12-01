@@ -154,15 +154,29 @@ It prints one line per test and exits 0 when every check passes.
 
 ## ConfigAdminTests
 
-A console program like ConfigEditTests, built the way the server build is. It compiles the loader's own
-`config/config_value_check.cpp` and `config/config_edit.cpp`; every setting in it is made up. It
-covers:
+A console program like ConfigEditTests. The solution builds it in the Client configurations, but it
+defines no `MODLOADER_CLIENT_BUILD`, so the loader sources compile as the server build has them. It
+compiles the loader's own `config/config_value_check.cpp`, `config_edit.cpp`, `config_manager.cpp`,
+`config_notify.cpp` and `config_admin.cpp`, and `plugins/plugin_guard.cpp`, `plugin_call_gate.cpp` and
+`plugin_watchdog.cpp`, and replaces what those call out to. Every setting in it is made up, and it
+writes its own INI files under `build\tests`. It covers:
 
 - The `[secret]` and `[restart]` tags a description may start with, and the description without them.
 - Which settings count as secret by tag or by key name.
 - For each type, which values fit and how they are stored. A value that does not fit is refused, not
   adjusted: any control character, a number outside a declared range, a choice not on the list. A range
   whose maximum is not above its minimum does not limit the value.
+- The settings interface before the plugins have started, and off the game thread, where it warns
+  only so many times whatever names it is passed.
+- The list's format: order, escaping, flags and cutting to the buffer. A secret's value and default
+  are blank, and `hasvalue` follows what the declaring plugin reads.
+- Getting one value: the same text the declaring plugin's `ReadString` gives, cut where it cuts, and
+  never for a secret. Neither this, the list nor a set changes what that plugin reads next.
+- Setting a value: what counts as unchanged, who is told and what is logged (never a value). For a
+  secret no answer says what is stored.
+- Refused values, which get the same answer with and without the check-only flag and leave no trace.
+- Numbers: stored and compared as the declaring plugin's `ReadInt` and `ReadFloat` give them.
+- A UTF-16 INI, a write that fails, and a set made from inside a change callback.
 
 ```
 msbuild Tests\ConfigAdminTests\ConfigAdminTests.vcxproj /p:Configuration="Client Release" /p:Platform=x64

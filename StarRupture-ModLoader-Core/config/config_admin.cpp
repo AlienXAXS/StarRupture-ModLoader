@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,17 +34,23 @@ namespace ConfigAdmin
 		}
 
 		// True on the game thread. Anywhere else, warns the first time for who.
+		// who can be any text a caller passes, so only the start of it is kept,
+		// and only so many warnings are given and remembered.
 		bool OnGameThread(const char* call, const char* who)
 		{
 			if (GameThreadDispatch::IsGameThread())
 				return true;
 
+			constexpr size_t kMaxWarnings = 64;
+			char name[64];
+			ModLoaderLogger::CopyToPlugin(who, name, sizeof(name));
+
 			static std::mutex mutex;
 			static std::set<std::string> warned;
 			std::lock_guard<std::mutex> lock(mutex);
-			if (warned.insert(std::string(call) + '\n' + who).second)
+			if (warned.size() < kMaxWarnings && warned.insert(std::string(call) + '\n' + name).second)
 				ModLoaderLogger::LogWarn(L"[ConfigAdmin] %s(%s) refused: call it on the game thread, from Tick",
-				                         Wide(call).c_str(), Wide(who).c_str());
+				                         Wide(call).c_str(), Wide(name).c_str());
 			return false;
 		}
 
@@ -202,7 +209,8 @@ namespace ConfigAdmin
 					std::string(TypeName(setting.type)), flags.empty() ? std::string("-") : flags,
 					ranged ? Number(setting.rangeMin) : std::string("-"),
 					ranged ? Number(setting.rangeMax) : std::string("-"),
-					Escape(setting.defaultValue), secret ? std::string() : Escape(value),
+					secret ? std::string() : Escape(setting.defaultValue),
+					secret ? std::string() : Escape(value),
 					choices.empty() ? std::string("-") : Escape(choices) })
 			{
 				text += field;
@@ -250,7 +258,10 @@ namespace ConfigAdmin
 			std::string value;
 			if (!Peek(owner, setting, value))
 				return PLUGIN_CONFIG_ADMIN_NOT_READY;
-			return DeclaredFeaturesText::CopyCut(value, out, size);
+			if (out && size > 0)
+				ModLoaderLogger::CopyToPlugin(value, out,
+					static_cast<int>(size < INT_MAX ? size : INT_MAX));
+			return static_cast<int>(value.size());
 		}
 
 		int SetSetting(const IPluginSelf* caller, const char* plugin, const char* section, const char* key,
@@ -282,7 +293,9 @@ namespace ConfigAdmin
 			std::string current;
 			if (!Peek(owner, setting, current))
 				return PLUGIN_CONFIG_ADMIN_NOT_READY;
-			if (AlreadyHolds(owner, setting, current, stored))
+			// For a secret that answer would let a caller confirm a guess.
+			if (!ConfigValueCheck::IsSecretSetting(AsEntry(setting)) &&
+				AlreadyHolds(owner, setting, current, stored))
 				return 1;
 			if (flags & PLUGIN_CONFIG_SET_CHECK_ONLY)
 				return 0;
