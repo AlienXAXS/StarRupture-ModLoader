@@ -59,10 +59,20 @@ extern "C" __declspec(dllexport) PluginInfo* GetPluginInfo()
 // Resolves nothing. The stand-in hook report decides whether the scan passes.
 extern "C" __declspec(dllexport) void OnPluginLoadHooks(IPluginSelf*, IPluginHookScanner*) {}
 
+// A~hostcrash faults here every time. A copy named ~relapse returns false from
+// PluginInit and faults here the second time it is started.
+extern "C" __declspec(dllexport) void PluginSetHostInfo(const PluginHostInfo*)
+{
+	static int starts = 0;
+	++starts;
+	if (wcsstr(g_path, L"~hostcrash") || (wcsstr(g_path, L"~relapse") && starts > 1))
+		*static_cast<volatile int*>(nullptr) = 0;
+}
+
 extern "C" __declspec(dllexport) bool PluginInit(IPluginSelf*)
 {
 	Note("init");
-	return true;
+	return !wcsstr(g_path, L"~relapse");
 }
 
 // Says whether its DLL was still at the path it was loaded from.

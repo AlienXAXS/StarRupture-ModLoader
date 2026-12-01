@@ -1924,12 +1924,12 @@ static void Test_UnloadPathsPurgeCallbacks()
     // plugin registered before it waits at the call gate, and again with no
     // call running, in case a running call registered more.
     const std::string freeShutDown = FunctionBody(src, "static bool FreeShutDownPlugin(LoadedPlugin& p, DWORD waitMs)");
-    const size_t forgetFirst = freeShutDown.find("ForgetRegistrations(p);");
+    const size_t forgetFirst = freeShutDown.find("ForgetRegistrations(p, p.hadHooks);");
     const size_t gated       = freeShutDown.find("FreePluginDll(p.hModule, &p.self,");
     CHECK(forgetFirst != std::string::npos);
     CHECK(gated != std::string::npos);
     CHECK(forgetFirst < gated);
-    CHECK(freeShutDown.find("ForgetRegistrations(p);", gated) != std::string::npos);
+    CHECK(freeShutDown.find("ForgetRegistrations(p, p.hadHooks);", gated) != std::string::npos);
     // ...and a free that did not happen keeps the module in the record.
     const size_t kept    = freeShutDown.find("if (!freed)", gated);
     const size_t cleared = freeShutDown.find("p.hModule = nullptr", gated);
@@ -1960,19 +1960,23 @@ static void Test_UnloadPathsPurgeCallbacks()
 
     // A plugin refused at the hook scan had the config interface: what it can
     // have registered is dropped while the record still has the module, before
-    // the DLL is freed. It never had the hooks, so nothing goes by name alone.
+    // the DLL is freed. The hooks are noted only past the scan, so on a first
+    // start nothing goes by name alone.
     const std::string init = FunctionBody(src, "static bool InitPluginRecord(LoadedPlugin& plugin)");
     const size_t refusedAt = init.find("if (!resolved)");
     CHECK(refusedAt != std::string::npos);
     const std::string refused = refusedAt == std::string::npos
         ? "" : init.substr(refusedAt, init.find("return false;", refusedAt) - refusedAt);
-    const size_t refusedDrop   = refused.find("ForgetRegistrations(plugin, false);");
+    const size_t refusedDrop   = refused.find("ForgetRegistrations(plugin, plugin.hadHooks);");
     const size_t refusedEntry  = refused.find("ForgetEntryPoints(plugin);");
     const size_t refusedFree   = refused.find("FreeRefused(");
     CHECK(refusedDrop != std::string::npos);
     CHECK(refusedFree != std::string::npos);
     CHECK(refusedDrop < refusedEntry);
     CHECK(refusedEntry < refusedFree);
+    const size_t hooksNoted = init.find("plugin.hadHooks       = true;");
+    CHECK(hooksNoted != std::string::npos);
+    CHECK(refusedAt < hooksNoted);
     CHECK(init.find("ForgetPluginSchema(") == std::string::npos);   // one drop, in ForgetRegistrations
 
     // Every free goes through FreePluginDll, which takes the DLL off the

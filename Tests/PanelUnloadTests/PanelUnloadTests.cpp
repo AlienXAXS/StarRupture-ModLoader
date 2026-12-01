@@ -302,12 +302,12 @@ static void Test_UnloadPathsPurgePanels()
     // plugin registered before it waits at the call gate, and again with no
     // call running, in case a running call registered more.
     const std::string freeShutDown = FunctionBody(src, "static bool FreeShutDownPlugin(LoadedPlugin& p, DWORD waitMs)");
-    const size_t forgetFirst = freeShutDown.find("ForgetRegistrations(p);");
+    const size_t forgetFirst = freeShutDown.find("ForgetRegistrations(p, p.hadHooks);");
     const size_t gated       = freeShutDown.find("FreePluginDll(p.hModule, &p.self,");
     CHECK(forgetFirst != std::string::npos);
     CHECK(gated != std::string::npos);
     CHECK(forgetFirst < gated);
-    CHECK(freeShutDown.find("ForgetRegistrations(p);", gated) != std::string::npos);
+    CHECK(freeShutDown.find("ForgetRegistrations(p, p.hadHooks);", gated) != std::string::npos);
     // ...and a free that did not happen keeps the module in the record.
     const size_t kept    = freeShutDown.find("if (!freed)", gated);
     const size_t cleared = freeShutDown.find("p.hModule = nullptr", gated);

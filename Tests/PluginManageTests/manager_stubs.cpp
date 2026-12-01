@@ -151,7 +151,11 @@ namespace ModLoaderLogger
 	void LogMessage(const wchar_t*, ...) {}
 	IPluginConfig* GetPluginConfig() { return nullptr; }
 	IPluginLogger* GetPluginLogger() { return nullptr; }
-	IPluginHooks* GetPluginHooks() { return nullptr; }
+	IPluginHooks* GetPluginHooks()
+	{
+		static char table;   // handed over, never called through
+		return reinterpret_cast<IPluginHooks*>(&table);
+	}
 	IPluginHookScanner* GetPluginHookScanner() { return nullptr; }
 	unsigned SdkGlobalsCallsOnThisThread() { return 0; }
 	void ForgetPluginCallbacks(HMODULE) {}

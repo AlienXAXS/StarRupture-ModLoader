@@ -370,6 +370,10 @@ namespace PluginManager
 		// been disabled or uninstalled, or may not be loaded now.
 		bool awaitingFree = false;
 
+		// This load of the DLL has been given self.hooks. self.hooks itself is
+		// cleared again if the plugin is started a second time.
+		bool hadHooks = false;
+
 		// Cached display strings — valid even after FreeLibrary.
 		std::string cachedName;
 		std::string cachedVersion;
@@ -821,7 +825,8 @@ namespace PluginManager
 		rec.shutdown       = shutdown;
 		rec.loadHooks      = loadHooks;
 		rec.setHostInfo    = setHostInfo;
-		rec.isInitialized  = false;  // deferred -- InitAllLoadedPlugins() calls PluginInit
+		rec.hadHooks       = false;
+		rec.isInitialized = false;  // deferred -- InitAllLoadedPlugins() calls PluginInit
 		rec.cachedName     = info->name    ? info->name    : "";
 		rec.cachedVersion  = info->version ? info->version : "";
 		rec.cachedAuthor   = info->author  ? info->author  : "";
@@ -1142,7 +1147,7 @@ namespace PluginManager
 	}
 
 	static bool ShutDownAndFree(LoadedPlugin& p);
-	static void ForgetRegistrations(LoadedPlugin&, bool hadHooks = true);
+	static void ForgetRegistrations(LoadedPlugin&, bool hadHooks);
 	static void SayStillBusy(const std::string& name, const char* note, std::string* refusal);
 
 	// What the plugin says it is busy with. A plugin that crashed and was
@@ -1183,7 +1188,7 @@ namespace PluginManager
 			{
 				LogPluginCrash(plugin.cachedName.c_str(), plugin.hModule, L"PluginSetHostInfo");
 				ModLoaderLogger::LogError(L"Plugin '%S' crashed during PluginSetHostInfo -- it has been left unloaded", plugin.cachedName.c_str());
-				ForgetRegistrations(plugin);
+				ForgetRegistrations(plugin, plugin.hadHooks);
 				return false;
 			}
 		}
@@ -1198,7 +1203,7 @@ namespace PluginManager
 			plugin.hookScanFailed = true;
 			// It had the config and scanner interfaces, so it may have
 			// registered a schema, OnConfigChanged callbacks and features.
-			ForgetRegistrations(plugin, false);
+			ForgetRegistrations(plugin, plugin.hadHooks);
 			// Forgotten first: the lock is released while the DLL is freed.
 			const HMODULE refused = plugin.hModule;
 			ForgetEntryPoints(plugin);
@@ -1212,6 +1217,7 @@ namespace PluginManager
 
 		plugin.hookScanFailed = false;
 		plugin.self.hooks     = ModLoaderLogger::GetPluginHooks();
+		plugin.hadHooks       = true;
 
 		ModLoaderLogger::LogMessage(L"Calling PluginInit for: %S v%S", plugin.cachedName.c_str(), plugin.cachedVersion.c_str());
 
@@ -1237,7 +1243,7 @@ namespace PluginManager
 			LogPluginCrash(plugin.cachedName.c_str(), plugin.hModule, L"PluginInit");
 			ModLoaderLogger::LogError(L"Plugin '%S' crashed during PluginInit -- it has been left unloaded", plugin.cachedName.c_str());
 			// Whatever it registered before the crash would go on being called.
-			ForgetRegistrations(plugin);
+			ForgetRegistrations(plugin, plugin.hadHooks);
 		}
 		else if (initResult.retval && !lateRefusal.empty())
 		{
@@ -1340,8 +1346,8 @@ namespace PluginManager
 	// already running.
 	//
 	// What is kept by plugin name alone is registered through self->hooks. For a
-	// plugin that never had it (hadHooks false) those drops are skipped: any
-	// entry under its name is another plugin's.
+	// load of a DLL that never had it (hadHooks false) those drops are skipped:
+	// any entry under its name is another plugin's.
 	static void ForgetRegistrations(LoadedPlugin& p, bool hadHooks)
 	{
 		// The schema the config manager cached lives inside this module.
@@ -1747,7 +1753,7 @@ namespace PluginManager
 	static bool FreeShutDownPlugin(LoadedPlugin& p, DWORD waitMs)
 	{
 		// Now, so that nothing new reaches it even if the wait runs out.
-		ForgetRegistrations(p);
+		ForgetRegistrations(p, p.hadHooks);
 		++g_pluginGeneration;   // it is shut down now
 		if (!p.hModule)
 			return true;
@@ -1756,7 +1762,7 @@ namespace PluginManager
 		LeaveCriticalSection(&g_pluginLock);
 		// Again before the free: a call that was still running may have registered more.
 		const bool freed = FreePluginDll(p.hModule, &p.self, p.cachedName.c_str(), waitMs,
-			[&p] { ForgetRegistrations(p); });
+			[&p] { ForgetRegistrations(p, p.hadHooks); });
 		EnterCriticalSection(&g_pluginLock);
 		p.isUnloading  = false;
 		p.awaitingFree = !freed;

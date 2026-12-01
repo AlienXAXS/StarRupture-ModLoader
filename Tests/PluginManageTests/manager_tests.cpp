@@ -843,6 +843,32 @@ namespace
 			std::to_string(byName.size()));
 	}
 
+	// A~hostcrash is never given the hooks, so nothing goes by name alone for
+	// it, which would be the running A's. B~relapse was given them on its first
+	// start, so its drops still happen when its second one faults.
+	void HostInfoCrash()
+	{
+		Expect(Count("attach A") == 2 && Count("init A") == 1 && Count("init B") == 1,
+			"host info crash: A and B~relapse reach PluginInit, A~hostcrash does not");
+		std::vector<std::string> byName = TakeNameDrops();
+		Expect(byName.empty(), "host info crash: the crashed start drops nothing by name alone, got " +
+			std::to_string(byName.size()));
+
+		InitAllLoadedPlugins();
+		byName = TakeNameDrops();
+		const auto isForB = [](const std::string& drop) { return drop.ends_with(" B"); };
+		Expect(!byName.empty() && std::ranges::all_of(byName, isForB),
+			"host info crash: only the plugin that had the hooks is dropped by name, got " + std::to_string(byName.size()));
+
+		std::string why;
+		ReloadPlugin(1, &why);
+		Expect(Count("attach A") == 3 && Count("detach A") == 1 && Count("init A") == 1,
+			"host info crash: A~hostcrash is freed, loaded again and crashes again");
+		byName = TakeNameDrops();
+		Expect(byName.empty(), "host info crash: freeing it later drops nothing by name alone, got " +
+			std::to_string(byName.size()));
+	}
+
 	struct Step { const char* name; void (*run)(); };
 	const Step kSteps[] = {
 		{ "disable", Disabling }, { "still-disabled", StillDisabled }, { "uninstall", Uninstalling },
@@ -855,6 +881,7 @@ namespace
 		{ "busy-call", BusyCall }, { "settings-rows", SettingsRows },
 		{ "same-name-settings", SameNameSettings }, { "refused-scan", RefusedScan },
 		{ "duplicate-refused", DuplicateRefused }, { "refused-held", RefusedWhileBusy },
+		{ "host-info-crash", HostInfoCrash },
 	};
 
 	struct Game
@@ -947,6 +974,7 @@ void RunManagerTests(const std::wstring& root, int& checks, int& failures)
 		{ { L"A", L"A~new" }, { L"same-name-settings" } },
 		{ { L"A" }, { L"duplicate-refused" } },
 		{ { L"A" }, { L"refused-held" } },
+		{ { L"A", L"A~hostcrash", L"B~relapse" }, { L"host-info-crash" } },
 	};
 
 	wchar_t self[MAX_PATH]{};
