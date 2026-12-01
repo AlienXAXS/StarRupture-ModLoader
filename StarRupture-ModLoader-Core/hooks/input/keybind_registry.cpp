@@ -1352,7 +1352,7 @@ namespace Hooks::Input
 			// plugin's own unregister can miss them entirely.
 			for (auto it = s_namedCombos.begin(); it != s_namedCombos.end(); )
 			{
-				if (IsWaiting(*it) || it->key != key || it->event != event) { ++it; continue; }
+				if (it->key != key || it->event != event) { ++it; continue; }
 
 				// Named entries with mods require an exact match. Entries with no
 				// mods fire regardless of current modifier state -- unless a more
