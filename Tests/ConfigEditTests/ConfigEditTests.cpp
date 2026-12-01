@@ -869,6 +869,8 @@ static void Test_Utf16IniStaysReadable()
     cases.push_back(value(L"\x0AB0\x0ACD\x200D\x0AAF \x0AB8\x0ABE ok"));
     cases.push_back(value(L"\x0A15\x0A4D\x200D\x0A30 ok"));
     cases.push_back(value(L"\x0A15\x4E0D ok"));
+    // A surrogate with low byte 0x0D counts too (U+13400 is D80D DC00).
+    cases.push_back(value(L"ab \x0A15\xD80D\xDC00 cd"));
 
     int damaging = 0, stored = 0;
     for (const Entry& entry : cases)
@@ -878,7 +880,7 @@ static void Test_Utf16IniStaysReadable()
     }
     const int total = static_cast<int>(cases.size());
     printf("    refused cases: %d, damaging %d, stored %d\n", total, damaging, stored);
-    CHECK(total == 12 * 3 + 255 * 11 + 3);
+    CHECK(total == 12 * 3 + 255 * 11 + 4);
     CHECK(damaging == total);
     CHECK(stored == 0);
 
@@ -898,6 +900,15 @@ static void Test_Utf16IniStaysReadable()
     cases.push_back({ L"New Section", L"V", L"val" });
     cases.push_back({ L"S", L"k\x0A15", L"val" });
     cases.push_back({ L"k\x0A15", L"V", L"val" });
+    // A unit with low byte 0x0D not after U+0A00 to U+0AFF: U+200D, U+0D0D and
+    // two emoji joined by U+200D.
+    for (const wchar_t* text : { L"ab\x200D" L"cd", L"ab\x0D0D" L"cd",
+                                 L"ab \xD83D\xDC69\x200D\xD83D\xDCBB cd" })
+    {
+        cases.push_back(value(text));
+        cases.push_back({ L"S", text, L"val" });
+        cases.push_back({ text, L"V", L"val" });
+    }
     int kept = 0;
     for (const Entry& entry : cases)
         kept += allowed(entry) ? 1 : 0;
