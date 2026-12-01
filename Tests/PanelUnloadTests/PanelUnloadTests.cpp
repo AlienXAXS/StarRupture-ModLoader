@@ -352,7 +352,7 @@ static void Test_UnloadPathsPurgePanels()
 
     // ForgetRegistrations purges both registries for the module being freed,
     // without waiting: the call gate waits out the renders.
-    const std::string forget = FunctionBody(src, "static void ForgetRegistrations(LoadedPlugin& p)");
+    const std::string forget = FunctionBody(src, "static void ForgetRegistrations(LoadedPlugin& p, bool hadHooks)");
     CHECK(forget.find("UI::PluginPanelRegistry::ForgetModule(p.hModule, 0)") != std::string::npos);
     CHECK(forget.find("UI::PluginWidgetRegistry::ForgetModule(p.hModule, 0)") != std::string::npos);
     CHECK(forget.find("ModLoaderLogger::ForgetPluginCallbacks(p.hModule)") != std::string::npos);
@@ -536,7 +536,7 @@ static void Test_EveryForgetModuleIsCalledOnUnload()
     core = core.parent_path().parent_path().parent_path() / L"StarRupture-ModLoader-Core";
 
     const std::string calls =
-        FunctionBody(ReadSource(core / L"plugins" / L"plugin_manager.cpp"), "static void ForgetRegistrations(LoadedPlugin& p)") +
+        FunctionBody(ReadSource(core / L"plugins" / L"plugin_manager.cpp"), "static void ForgetRegistrations(LoadedPlugin& p, bool hadHooks)") +
         FunctionBody(ReadSource(core / L"hooks" / L"hooks_interface.cpp"), "void ForgetPluginCallbacks(HMODULE module)");
     CHECK(!calls.empty());
 
