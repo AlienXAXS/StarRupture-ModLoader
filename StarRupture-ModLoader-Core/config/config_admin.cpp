@@ -68,8 +68,9 @@ namespace ConfigAdmin
 				setting.description.c_str(), setting.rangeMin, setting.rangeMax };
 		}
 
-		// The running plugin named name and its (section, key), matched without
-		// regard to case, as the ini is. Returns 0 or an error code.
+		// The (section, key) of a running plugin named name, matched without
+		// regard to case, as the ini is. Two plugins can report the name: the
+		// first that declares the setting gives it. Returns 0 or an error code.
 		int Find(const char* name, const char* section, const char* key, std::string& outPlugin, Setting& outSetting)
 		{
 			Source* source = ReadySource();
@@ -78,10 +79,12 @@ namespace ConfigAdmin
 			if (!name)
 				return PLUGIN_CONFIG_ADMIN_NO_PLUGIN;
 
+			bool named = false;
 			for (const Plugin& plugin : source->Running())
 			{
 				if (_stricmp(plugin.name.c_str(), name) != 0)
 					continue;
+				named = true;
 				for (const Setting& setting : plugin.settings)
 					if (section && key && _stricmp(setting.section.c_str(), section) == 0 &&
 						_stricmp(setting.key.c_str(), key) == 0)
@@ -90,9 +93,8 @@ namespace ConfigAdmin
 						outSetting = setting;
 						return 0;
 					}
-				return PLUGIN_CONFIG_ADMIN_NO_SETTING;
 			}
-			return PLUGIN_CONFIG_ADMIN_NO_PLUGIN;
+			return named ? PLUGIN_CONFIG_ADMIN_NO_SETTING : PLUGIN_CONFIG_ADMIN_NO_PLUGIN;
 		}
 
 		bool Peek(const std::string& plugin, const Setting& setting, std::string& out)

@@ -709,6 +709,24 @@ static void CheckRefused(const char* plugin, const char* section, const char* ke
 
 #define REFUSED(...) CheckRefused(__VA_ARGS__, __LINE__)
 
+// Two plugins can report one name. A setting that only the later one declares
+// is still found.
+static void Test_TwoPluginsOfOneName()
+{
+    g_source.plugins = {
+        { "Twin", "1.0", { S("Sec", "Early", ConfigValueType::Integer, "0") } },
+        { "Twin", "2.0", { S("Sec", "Late", ConfigValueType::Integer, "0") } } };
+    NewIni("Twin", "[Sec]\r\nEarly=1\r\nLate=2\r\n");
+
+    CHECK(Got("Twin", "Sec", "Early") == "1");
+    CHECK(Got("Twin", "Sec", "Late") == "2");
+    CHECK(Set("Twin", "Sec", "Late", "3") == 0);
+    CHECK(Got("Twin", "Sec", "Late") == "3");
+    CHECK(Set("twin", "sec", "late", "4", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("Twin", "Sec", "Neither", "5") == PLUGIN_CONFIG_ADMIN_NO_SETTING);
+    CHECK(Set("Other", "Sec", "Late", "5") == PLUGIN_CONFIG_ADMIN_NO_PLUGIN);
+}
+
 static void Test_SetRefused()
 {
     g_source.plugins = { { "Refuse", "1.0", {
@@ -1044,6 +1062,7 @@ int main()
     RunTest("Get", Test_Get);
     RunTest("ReadsLeaveTheCacheAlone", Test_ReadsLeaveTheCacheAlone);
     RunTest("Set", Test_Set);
+    RunTest("TwoPluginsOfOneName", Test_TwoPluginsOfOneName);
     RunTest("SetRefused", Test_SetRefused);
     RunTest("SetNumbersReadBack", Test_SetNumbersReadBack);
     RunTest("SetJudgedAsTheOwnerReads", Test_SetJudgedAsTheOwnerReads);

@@ -210,6 +210,8 @@ writes its own INI files under `build\tests`. It covers:
   never for a secret. Neither this, the list nor a set changes what that plugin reads next.
 - Setting a value: what counts as unchanged, who is told and what is logged (never a value). For a
   secret no answer says what is stored.
+- Two plugins that report one name: getting and setting find a setting that only the later one
+  declares, and one that neither declares gets the no-setting code.
 - Refused values, which get the same answer with and without the check-only flag and leave no trace.
 - Numbers: stored and compared as the declaring plugin's `ReadInt` and `ReadFloat` give them.
 - A UTF-16 INI, a write that fails, and a set made from inside a change callback. While another
