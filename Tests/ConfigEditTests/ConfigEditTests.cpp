@@ -1055,6 +1055,174 @@ static void Test_RefusedSaveRestoresTheFileNow()
     TestDoubles::SetPluginSelves(&g_selfA, &g_selfB);
 }
 
+// A plugin with a text setting and a key binding in a plain ini, its table
+// loaded and its notices collected in g_callsA.
+static const char* const kBoundIni = "[Text]\r\nPlain=old\r\nKey=F5\r\nKeyBlocking=1\r\n";
+
+static void SetUpBound(const TextPlugin& plugin)
+{
+    plugin.Put(kBoundIni);
+    BackdateFile(plugin.name.c_str());
+    plugin.self.config->InitializeFromSchema(&plugin.self, &kRefusedSchema);
+    ConfigEdit::Load(plugin.name.c_str());
+    TestDoubles::SetPluginSelves(&plugin.self);
+    UI::PluginPanelRegistry::RegisterOnConfigChanged(&plugin.self, OnChangedA);
+    TestDoubles::ResetRecordedCalls();
+    g_callsA.clear();
+}
+
+static void TearDownBound(const TextPlugin& plugin)
+{
+    UI::PluginPanelRegistry::UnregisterOnConfigChanged(&plugin.self, OnChangedA);
+    TestDoubles::SetPluginSelves(&g_selfA, &g_selfB);
+}
+
+static std::string LastNotice()
+{
+    return g_callsA.empty() ? std::string() : g_callsA.back();
+}
+
+// A write that fails (here a read-only ini, which still reads) leaves the file,
+// the table and the last notice on the stored value, and moves no key binding.
+static void Test_FailedWriteKeepsStored()
+{
+    const TextPlugin plugin("ConfigEditText_readonly");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    const std::string bytes = plugin.Bytes();
+    const std::wstring path = IniPath(name);
+    CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+
+    ConfigEdit::SetLive(name, "Text", "Plain", "typed");
+    const unsigned changes = ConfigEdit::ChangeCount(name);
+    ConfigEdit::Commit(name, "Text", "Plain");
+    CHECK(plugin.Bytes() == bytes);
+    CHECK_STR(TableValue(plugin, "Plain"), "old");
+    CHECK(ConfigEdit::ChangeCount(name) != changes);
+    CHECK_STR(LastNotice(), "Text.Plain=old");
+    CHECK_STR(plugin.Read("Plain"), "old");
+
+    ConfigEdit::SetLive(name, "Text", "Key", "F6");
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK(plugin.Bytes() == bytes);
+    CHECK_STR(TableValue(plugin, "Key"), "F5");
+    CHECK_STR(LastNotice(), "Text.Key=F5");
+    CHECK_STR(plugin.Read("Key"), "F5");
+    CHECK(TestDoubles::rebindCalls.empty());
+    CHECK(TestDoubles::blockingCalls.empty());
+
+    // The Block toggle stays as it was.
+    ConfigEdit::SetBlocking(name, "Text", "Key", false);
+    CHECK(plugin.Bytes() == bytes);
+    CHECK(ConfigEdit::GetBlocking(name, "Text", "Key"));
+    CHECK(TestDoubles::blockingCalls.empty());
+
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    TearDownBound(plugin);
+}
+
+// While another program holds the ini it can be neither written nor read. The
+// schema default is not passed on as if the file held it.
+static void Test_LockedIniLeavesThingsAsTheyAre()
+{
+    const TextPlugin plugin("ConfigEditText_locked");
+    const char* const name = plugin.name.c_str();
+    SetUpBound(plugin);
+    const std::string bytes = plugin.Bytes();
+    const HANDLE held = CreateFileW(IniPath(name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+
+    ConfigEdit::SetLive(name, "Text", "Key", "F6");
+    ConfigEdit::Commit(name, "Text", "Key");
+    CHECK_STR(TableValue(plugin, "Key"), "F6");
+    CHECK(g_callsA.size() == 1); // the live one only
+    CHECK_STR(LastNotice(), "Text.Key=F6");
+
+    // Last, so a default kept by this save would still be there afterwards.
+    ConfigEdit::SetLive(name, "Text", "Plain", "typed");
+    ConfigEdit::Commit(name, "Text", "Plain");
+    CHECK_STR(TableValue(plugin, "Plain"), "typed");
+    CHECK(g_callsA.size() == 2);
+    CHECK_STR(LastNotice(), "Text.Plain=typed");
+    CHECK(TestDoubles::rebindCalls.empty());
+    CHECK(TestDoubles::blockingCalls.empty());
+
+    CloseHandle(held);
+    CHECK(plugin.Bytes() == bytes);
+    CHECK_STR(plugin.Read("Plain"), "old"); // nothing was cached while held
+    CHECK_STR(plugin.Read("Key"), "F5");
+    TearDownBound(plugin);
+}
+
+// The profile API reads some text back differently than it was written. After
+// such a save the table, the last notice and a key binding take what the plugin
+// reads.
+static void Test_SaveTakesWhatThePluginReads()
+{
+    const struct { const char* typed; const char* read; } cases[] = {
+        { "  spaced out  ", "spaced out" },
+        { "\"quoted\"",     "quoted" },
+        { "'single'",       "single" },
+        { "tail\t",         "tail" },
+    };
+    for (const auto& value : cases)
+    {
+        const TextPlugin plugin("ConfigEditText_trimmed");
+        SetUpBound(plugin);
+        ConfigEdit::SetLive(plugin.name.c_str(), "Text", "Plain", value.typed);
+        ConfigEdit::Commit(plugin.name.c_str(), "Text", "Plain");
+        CHECK_STR(plugin.Read("Plain"), value.read);
+        CHECK_STR(TableValue(plugin, "Plain"), value.read);
+        CHECK_STR(LastNotice(), std::string("Text.Plain=") + value.read);
+        TearDownBound(plugin);
+    }
+
+    const struct { const char* typed; const char* read; } keys[] = {
+        { "  F6  ",  "F6" },
+        { "\"F7\"",  "F7" },
+    };
+    for (const auto& value : keys)
+    {
+        const TextPlugin plugin("ConfigEditText_trimmedkey");
+        SetUpBound(plugin);
+        ConfigEdit::SetLive(plugin.name.c_str(), "Text", "Key", value.typed);
+        ConfigEdit::Commit(plugin.name.c_str(), "Text", "Key");
+        CHECK_STR(plugin.Read("Key"), value.read);
+        CHECK_STR(TableValue(plugin, "Key"), value.read);
+        CHECK_STR(LastNotice(), std::string("Text.Key=") + value.read);
+        CHECK(TestDoubles::rebindCalls.size() == 1);
+        if (TestDoubles::rebindCalls.size() == 1)
+        {
+            CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "F5");
+            CHECK_STR(TestDoubles::rebindCalls[0].newCombo, value.read);
+        }
+        CHECK(TestDoubles::blockingCalls.size() == 2);
+        if (TestDoubles::blockingCalls.size() == 2)
+        {
+            CHECK_STR(TestDoubles::blockingCalls[1].combo, value.read);
+            CHECK(TestDoubles::blockingCalls[1].blocking);
+        }
+        TearDownBound(plugin);
+    }
+}
+
+// A value too long for the table is shown cut after a whole character, and
+// saving it unchanged leaves the file alone.
+static void Test_ConfigTabCutsAtWholeCharacters()
+{
+    const TextPlugin plugin("ConfigEditText_cut16");
+    plugin.Put(Utf16File(L"[Text]\r\nPlain=" + std::wstring(300, L'\x4e2d') + L"\r\n"));
+    std::string whole;
+    for (int i = 0; i < 255; ++i)
+        whole += "\xe4\xb8\xad";
+    CHECK_STR(Shown(plugin, "Plain"), whole);
+
+    const std::string bytes = plugin.Bytes();
+    plugin.Save("Plain", Shown(plugin, "Plain").c_str());
+    CHECK(plugin.Bytes() == bytes);
+}
+
 // The Config tab and the plugin see the same text, whichever of them wrote it,
 // in both kinds of ini.
 static void Test_TabAndPluginAgree()
@@ -1339,6 +1507,10 @@ int main()
     RunTest("ConfigTabSaveKeepsText",       Test_ConfigTabSaveKeepsText);
     RunTest("ConfigTabRefusedSave",         Test_ConfigTabRefusedSave);
     RunTest("RefusedSaveRestoresFileNow",   Test_RefusedSaveRestoresTheFileNow);
+    RunTest("FailedWriteKeepsStored",       Test_FailedWriteKeepsStored);
+    RunTest("LockedIniLeavesThingsAsTheyAre", Test_LockedIniLeavesThingsAsTheyAre);
+    RunTest("SaveTakesWhatThePluginReads",  Test_SaveTakesWhatThePluginReads);
+    RunTest("ConfigTabCutsAtWholeCharacters", Test_ConfigTabCutsAtWholeCharacters);
     RunTest("TabAndPluginAgree",            Test_TabAndPluginAgree);
     RunTest("ClampedValueIsPersisted",      Test_ClampedValueIsPersisted);
     RunTest("BlockStateIgnoresCase",        Test_BlockStateIgnoresCase);
