@@ -879,8 +879,8 @@ it.
 
 The plugin manager (`manager_tests.cpp`) runs the loader's own `plugin_manager.cpp` against small test plugin DLLs
 (`ManageTestPlugin.vcxproj`, built along with the tests). The preload step, the network and the other loader parts
-it calls are stand-ins, and work meant for the game thread runs on the caller. There are 11 made-up game folders
-and 18 game starts, each start a process of its own, so a restart is a real one. It checks:
+it calls are stand-ins, and work meant for the game thread runs on the caller. There are 14 made-up game folders
+and 21 game starts, each start a process of its own, so a restart is a real one. It checks:
 
 - Disable, uninstall and restore through the same calls the Browse tab makes, which plugin code runs after each,
   and that file contents do not change.
@@ -907,8 +907,16 @@ and 18 game starts, each start a process of its own, so a restart is a real one.
 - A plugin the hook scan refuses on a reload has its `OnConfigChanged` callbacks dropped once, while its DLL is
   still loaded, and then the DLL is freed without the plugin starting. Nothing is dropped by plugin name alone
   there: the refused plugin never had the hooks such entries come through, so any under its name are another
-  plugin's. Neither an unloaded nor a refused plugin stays listed as loaded. The hook report is a stand-in that
-  refuses when told to.
+  plugin's. A plugin leaves the list of loaded plugins just before its DLL is freed: here neither the unloaded
+  nor the refused plugin stays listed, since both DLLs are freed. The hook report is a stand-in that refuses
+  when told to.
+- A second DLL with a running plugin's name, found by LOAD NEW, is refused and freed. It does not stay listed,
+  and the running plugin keeps its schema.
+- A refused DLL that cannot be freed yet, because a plugin call has not returned, stays loaded and stays
+  listed, both for a second DLL with a running plugin's name and for one the hook scan refuses.
+- A plugin that crashes in `PluginSetHostInfo` on its first start was never given the hooks, so nothing is
+  dropped by plugin name alone for it, then or when it is later freed by a reload. A plugin that was given
+  them on its first start and crashes there on its second still has those entries dropped.
 - While a plugin call has not returned, UNLOAD, RELOAD and Disable change nothing and ask for a retry (the
   unload notes never name RELOAD), a plugin disabled that way is refused a RELOAD with its reason in the plugin
   list, a plugin that cannot unload gets that reason instead, and UNLOAD works once
@@ -923,7 +931,7 @@ build\tests\plugin_manage_tests.exe
 ```
 
 It prints one line per failed check and a total, and exits 0 when every check passes. The last run was
-`751 checks, 0 failed`.
+`781 checks, 0 failed`, on an account that may not create a file link, so the linked-file case was skipped.
 
 ## ImageShrinkTests
 
