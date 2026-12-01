@@ -1969,7 +1969,7 @@ static void Test_UnloadPathsPurgeCallbacks()
         ? "" : init.substr(refusedAt, init.find("return false;", refusedAt) - refusedAt);
     const size_t refusedDrop   = refused.find("ForgetRegistrations(plugin, plugin.hadHooks);");
     const size_t refusedEntry  = refused.find("ForgetEntryPoints(plugin);");
-    const size_t refusedFree   = refused.find("FreeRefused(");
+    const size_t refusedFree   = refused.find("FreeRefusedRecord(");
     CHECK(refusedDrop != std::string::npos);
     CHECK(refusedFree != std::string::npos);
     CHECK(refusedDrop < refusedEntry);

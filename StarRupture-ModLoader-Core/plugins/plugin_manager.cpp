@@ -363,7 +363,8 @@ namespace PluginManager
 		// PluginShutdown runs in that window without the lock (see
 		// ShutDownWithoutLock), so every other user of the record has to see
 		// this. Also set while the DLL of a plugin refused at its hook scan is
-		// freed. Only read or written with g_pluginLock held.
+		// freed, or that of a second plugin under a name in use. Only read or
+		// written with g_pluginLock held.
 		bool isUnloading = false;
 
 		// Shut down, but still mapped because a call was running when it was to
@@ -476,6 +477,16 @@ namespace PluginManager
 			EnterCriticalSection(&g_pluginLock);
 			--g_recordsInUse;
 		}
+	}
+
+	// FreeRefused for a record that is in the list, with g_pluginLock held. It is
+	// marked as unloading meanwhile, so nothing starts, reloads or unloads it
+	// while the lock is out.
+	static void FreeRefusedRecord(LoadedPlugin& rec, HMODULE module, const IPluginSelf* listed, const std::wstring& path)
+	{
+		rec.isUnloading = true;
+		FreeRefused(module, listed, path, true);
+		rec.isUnloading = false;
 	}
 
 	// A record with no code, its plugin turned off or uninstalled. A
@@ -1207,9 +1218,7 @@ namespace PluginManager
 			ForgetEntryPoints(plugin);
 			if (refused)
 			{
-				plugin.isUnloading = true;   // no reload while the lock is out
-				FreeRefused(refused, &plugin.self, plugin.fileName, true);
-				plugin.isUnloading = false;
+				FreeRefusedRecord(plugin, refused, &plugin.self, plugin.fileName);
 			}
 			ModLoaderLogger::LogError(
 				L"Plugin '%S' was NOT loaded: one or more of its hooks could not be resolved.",
@@ -2581,7 +2590,7 @@ namespace PluginManager
 						BaseFileNameA(nameHolder->fileName) + "). Remove or rename one of the two files.";
 					outResults->push_back(std::move(r));
 				}
-				FreeRefused(added.hModule, nullptr, path, true);
+				FreeRefusedRecord(added, added.hModule, nullptr, path);
 				g_loadedPlugins.pop_back();
 				continue;
 			}

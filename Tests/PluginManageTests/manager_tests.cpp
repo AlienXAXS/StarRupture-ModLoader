@@ -781,6 +781,36 @@ namespace
 
 	// The running A declared its schema with a copy of its name and a schema
 	// built in memory, so neither ties it to A's DLL.
+	std::thread g_midFreeCall;
+	std::atomic<bool> g_midFreeReturned{ false };
+	bool g_midFreeReturnedDuringFree = false;
+	std::string g_midFreeWhy;
+
+	// For a free step: makes call on another thread. A call that got to the
+	// plugin would wait for this free, so the wait for it here is bounded.
+	void CallDuringFree(void (*call)())
+	{
+		g_midFreeCall = std::thread([call]
+		{
+			call();
+			g_midFreeReturned = true;
+		});
+		for (int i = 0; i < 200 && !g_midFreeReturned; ++i)
+			Sleep(10);
+		g_midFreeReturnedDuringFree = g_midFreeReturned;
+	}
+
+	// The free step: another thread starts all plugins while the refused DLL is
+	// on the way out.
+	void StartAllDuringFree(HMODULE module)
+	{
+		PluginCallGate::SetFreeStep(nullptr);
+		CallDuringFree([] { InitAllLoadedPlugins(); });
+		// A start still waiting goes on to run the DLL's code, so it stays mapped.
+		if (g_midFreeReturnedDuringFree)
+			FreeLibrary(module);
+	}
+
 	void DuplicateRefused()
 	{
 		ConfigAdmin::Source* const source = RegisteredSettingsSource();
@@ -796,9 +826,15 @@ namespace
 		Expect(before == "Own ", "duplicate refusal: the running plugin has its schema, got " + before);
 
 		Expect(PutPlugin(L"A~new.dll"), "the same plugin under another file name");
+		PluginCallGate::SetFreeStep(StartAllDuringFree);
 		ScanForNewPlugins();
-		Expect(Count("attach A") == 2 && Count("detach A") == 1 && Count("init A") == 1,
-			"duplicate refusal: the second A is loaded, refused and freed");
+		PluginCallGate::SetFreeStep(nullptr);
+		if (g_midFreeCall.joinable())
+			g_midFreeCall.join();
+		Expect(g_midFreeReturnedDuringFree, "duplicate refusal: a start of all plugins during the free does not wait for it");
+		Expect(Count("attach A") == 2 && Count("detach A") == 1, "duplicate refusal: the second A is loaded, refused and freed");
+		Expect(Count("init A") == 1, "duplicate refusal: the second A is not started during the free, got " +
+			std::to_string(Count("init A")) + " starts");
 		Expect(ListedAs("A") == 1, "duplicate refusal: the freed DLL is not left listed, got " + std::to_string(ListedAs("A")));
 		const std::string after = KeysOfA(source->Running());
 		Expect(after == "Own ", "duplicate refusal: the running plugin still has its schema, got " + after);
@@ -834,25 +870,12 @@ namespace
 			std::to_string(ListedAs("B")));
 	}
 
-	std::thread g_midFreeReload;
-	std::atomic<bool> g_midFreeReturned{ false };
-	bool g_midFreeReturnedDuringFree = false;
-	std::string g_midFreeWhy;
-
 	// The free step: another thread asks to reload B while its DLL is on the
-	// way out. A reload that got past the record would wait for this free, so
-	// the wait for it here is bounded.
+	// way out.
 	void ReloadDuringFree(HMODULE module)
 	{
 		PluginCallGate::SetFreeStep(nullptr);   // once: a reload that got through frees too
-		g_midFreeReload = std::thread([]
-		{
-			ReloadPlugin(IndexOf("B"), &g_midFreeWhy);
-			g_midFreeReturned = true;
-		});
-		for (int i = 0; i < 200 && !g_midFreeReturned; ++i)
-			Sleep(10);
-		g_midFreeReturnedDuringFree = g_midFreeReturned;
+		CallDuringFree([] { ReloadPlugin(IndexOf("B"), &g_midFreeWhy); });
 		FreeLibrary(module);
 	}
 
@@ -868,8 +891,8 @@ namespace
 		PluginCallGate::SetFreeStep(ReloadDuringFree);
 		ReloadPlugin(IndexOf("B"), &why);
 		PluginCallGate::SetFreeStep(nullptr);
-		if (g_midFreeReload.joinable())
-			g_midFreeReload.join();
+		if (g_midFreeCall.joinable())
+			g_midFreeCall.join();
 		Expect(g_midFreeReturnedDuringFree && g_midFreeWhy.find("being unloaded") != std::string::npos,
 			"refused scan: a reload asked for during the free is refused at once: " + g_midFreeWhy);
 		Expect(Count("attach B") == 2 && Count("init B") == 1, "refused scan: B is loaded again but not started");

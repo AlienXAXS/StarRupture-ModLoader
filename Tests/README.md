@@ -912,7 +912,8 @@ and 21 game starts, each start a process of its own, so a restart is a real one.
   the refused DLL is being freed is refused at once, because the plugin is still being unloaded. The hook
   report is a stand-in that refuses when told to.
 - A second DLL with a running plugin's name, found by LOAD NEW, is refused and freed. It does not stay listed,
-  and the running plugin keeps its schema.
+  and the running plugin keeps its schema. A start of all plugins asked for from another thread while that DLL
+  is being freed returns without waiting for the free, and does not start it.
 - A refused DLL that cannot be freed yet, because a plugin call has not returned, stays loaded. A second DLL
   with a running plugin's name is not listed, since it was never given its identity, and the running plugin
   keeps its schema. One the hook scan refuses had been given it, so it stays listed.
@@ -933,7 +934,7 @@ build\tests\plugin_manage_tests.exe
 ```
 
 It prints one line per failed check and a total, and exits 0 when every check passes. The last run was
-`783 checks, 0 failed`, on an account that may not create a file link, so the linked-file case was skipped.
+`785 checks, 0 failed`, on an account that may not create a file link, so the linked-file case was skipped.
 
 ## ImageShrinkTests
 
