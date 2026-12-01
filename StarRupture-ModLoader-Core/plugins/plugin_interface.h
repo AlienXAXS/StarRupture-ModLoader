@@ -1228,9 +1228,11 @@ struct IPluginConfig
 	// and from inside a callback. Registering the same callback again adds
 	// nothing. UnregisterOnChanged does not wait: a call already under way on
 	// another thread can still be running, or about to run, when it returns, so
-	// free nothing the callback uses on the strength of it. The loader keeps the
-	// plugin's DLL loaded while a callback is running, and drops its callbacks
-	// when it unloads the plugin.
+	// free nothing the callback uses on the strength of it. One can also start
+	// while PluginShutdown runs, so keep what the callback uses in static state
+	// that PluginShutdown never frees, such as an atomic flag. The loader keeps
+	// the plugin's DLL loaded while a callback is running, and drops its
+	// callbacks when it unloads the plugin.
 	void  (*RegisterOnChanged)(const IPluginSelf* self, PluginConfigChangedCallback callback);    // v85
 	void  (*UnregisterOnChanged)(const IPluginSelf* self, PluginConfigChangedCallback callback);  // v85
 #endif
@@ -4673,7 +4675,10 @@ struct IPluginConfigAdmin
 	                  const char* key, const char* value, unsigned flags);
 };
 
-static_assert(sizeof(IPluginConfigAdmin) == 3 * sizeof(void*), "layout");
+static_assert(offsetof(IPluginConfigAdmin, ListSettings) == 0 * sizeof(void*), "v85 layout");
+static_assert(offsetof(IPluginConfigAdmin, GetSetting)   == 1 * sizeof(void*), "v85 layout");
+static_assert(offsetof(IPluginConfigAdmin, SetSetting)   == 2 * sizeof(void*), "v85 layout");
+static_assert(sizeof(IPluginConfigAdmin)                 == 3 * sizeof(void*), "v85 layout");
 
 struct IPluginHooks
 {
