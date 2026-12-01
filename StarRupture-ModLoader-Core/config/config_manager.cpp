@@ -173,18 +173,21 @@ namespace ModLoaderLogger
 		wchar_t value[1024];
 	};
 
-	// IsTextUnicode judges the file's content as a whole, so no list of
-	// characters says which writes it will reject: the same value can be fine in
-	// one ini and not in another. The write is tried on a copy instead.
-	static bool StaysUtf16(const wchar_t* configPath, const std::string& bytes, const IniText& text)
+	// Values that can leave a UTF-16 ini no longer taken as one: any with U+0A0D,
+	// U+FFFE or U+FFFF, and any whose last character, spaces and tabs aside, is
+	// in U+0A00 to U+0AFF. These did that to a short ini when every BMP character
+	// was tried alone, first, in the middle and last in a value. IsTextUnicode
+	// judges the whole file, so the rule also refuses some values that a longer
+	// ini would keep, and it says nothing about values that mix several unusual
+	// characters.
+	static bool FitsUtf16Ini(const wchar_t* value)
 	{
-		const std::wstring trial = std::wstring(configPath) + L".check";
-		std::ofstream(trial, std::ios::binary) << bytes;
-		const bool stays = ReadFileBytes(trial.c_str()) == bytes &&
-			WritePrivateProfileStringW(text.section, text.key, text.value, trial.c_str()) &&
-			ReadsAsUtf16(ReadFileBytes(trial.c_str()));
-		DeleteFileW(trial.c_str());
-		return stays;
+		if (wcspbrk(value, L"\x0A0D\xFFFE\xFFFF"))
+			return false;
+		size_t length = wcslen(value);
+		while (length > 0 && (value[length - 1] == L' ' || value[length - 1] == L'\t'))
+			--length;
+		return length == 0 || (value[length - 1] & 0xFF00) != 0x0A00;
 	}
 
 	// Fills out with what to write, or returns false if the INI at configPath
@@ -199,9 +202,8 @@ namespace ModLoaderLogger
 		if (!Widen(CP_UTF8, value, out.value))
 			return false;
 
-		const std::string bytes = ReadFileBytes(configPath);
-		if (ReadsAsUtf16(bytes))
-			return StaysUtf16(configPath, bytes, out);
+		if (ReadsAsUtf16(ReadFileBytes(configPath)))
+			return FitsUtf16Ini(out.value);
 		return FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
 	}
 

@@ -770,71 +770,92 @@ static std::string Shown(const TextPlugin& plugin, const char* key)
 }
 
 // A UTF-16 ini is only read as one while IsTextUnicode accepts the whole file,
-// so a write that would end that is refused.
+// so values that would end that are refused.
 static void Test_Utf16IniStaysReadable()
 {
-    const std::wstring file = L"[Text]\r\nPlain=old\r\nUtf8=keep\r\n";
-
-    // U+0A01, "ab" U+0A00, U+0A0D, U+FFFF.
-    const struct { const char* utf8; const wchar_t* wide; } damaging[] = {
-        { "\xe0\xa8\x81", L"\x0A01" },
-        { "ab\xe0\xa8\x80", L"ab\x0A00" },
-        { "\xe0\xa8\x8d", L"\x0A0D" },
-        { "ab\xe0\xa8\x8d" "cd", L"ab\x0A0D" L"cd" },
-        { "\xef\xbf\xbf", L"\xFFFF" },
-    };
-    int number = 0;
-    for (const auto& value : damaging)
+    const std::wstring file = L"[S]\r\nA=first\r\nV=old\r\nZ=last\r\n";
+    const TextPlugin plugin("ConfigEditText_unread");
+    const std::wstring path = IniPath(plugin.name.c_str());
+    auto utf8 = [](const std::wstring& text)
     {
-        const TextPlugin plugin(("ConfigEditText_unread" + std::to_string(number++)).c_str());
-        // Registered with no ini yet; the short one replaces what that made.
-        plugin.Register();
-        plugin.Put(Utf16File(file));
-        const std::wstring path = IniPath(plugin.name.c_str());
-
-        // What the profile API does to the file when nothing stops it.
-        CHECK(WritePrivateProfileStringW(L"Text", L"Plain", value.wide, path.c_str()));
-        wchar_t other[32] = {};
-        GetPrivateProfileStringW(L"Text", L"Utf8", L"<lost>", other, ARRAYSIZE(other), path.c_str());
-        CHECK(wcscmp(other, L"<lost>") == 0);
-
+        char out[64] = {};
+        WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out, sizeof(out), nullptr, nullptr);
+        return std::string(out);
+    };
+    auto refused = [&](const std::wstring& value)
+    {
         plugin.Put(Utf16File(file));
         const std::string bytes = plugin.Bytes();
-        CHECK(!plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value.utf8));
-        CHECK(plugin.Bytes() == bytes);
-        CHECK_STR(plugin.Read("Utf8"), "keep");
+        return !plugin.self.config->WriteString(&plugin.self, "S", "V", utf8(value).c_str()) &&
+            plugin.Bytes() == bytes;
+    };
+    // What the profile API does to the file when nothing stops it.
+    auto damages = [&](const std::wstring& value)
+    {
+        plugin.Put(Utf16File(file));
+        WritePrivateProfileStringW(L"S", L"V", value.c_str(), path.c_str());
+        wchar_t first[16] = {}, last[16] = {};
+        GetPrivateProfileStringW(L"S", L"A", L"", first, ARRAYSIZE(first), path.c_str());
+        GetPrivateProfileStringW(L"S", L"Z", L"", last, ARRAYSIZE(last), path.c_str());
+        const std::string bytes = plugin.Bytes();
+        return wcscmp(first, L"first") != 0 || wcscmp(last, L"last") != 0 ||
+            !IsTextUnicode(bytes.data(), static_cast<int>(bytes.size()), nullptr);
+    };
 
-        plugin.Save("Plain", value.utf8);
-        CHECK(plugin.Bytes() == bytes);
-        CHECK_STR(Shown(plugin, "Plain"), "old");
-        CHECK_STR(plugin.Read("Plain"), "old");
-        CHECK(GetFileAttributesW((path + L".check").c_str()) == INVALID_FILE_ATTRIBUTES);
+    // U+0A0D, U+FFFE and U+FFFF alone, first, in the middle and last; the rest
+    // of U+0A00 to U+0AFF alone and last.
+    std::vector<std::wstring> values;
+    for (const wchar_t c : { L'\x0A0D', L'\xFFFE', L'\xFFFF' })
+    {
+        const std::wstring one(1, c);
+        for (const std::wstring& value : { one, one + L"abcd", L"ab" + one + L"cd", L"abcd" + one })
+            values.push_back(value);
     }
+    for (int c = 0x0A00; c <= 0x0AFF; ++c)
+    {
+        if (c == 0x0A0D)
+            continue;
+        const std::wstring one(1, static_cast<wchar_t>(c));
+        values.push_back(one);
+        values.push_back(L"abcd" + one);
+    }
+    int damaging = 0, stored = 0;
+    for (const std::wstring& value : values)
+    {
+        damaging += damages(value) ? 1 : 0;
+        stored += refused(value) ? 0 : 1;
+    }
+    CHECK(values.size() == 522);
+    CHECK(damaging == 522);
+    CHECK(stored == 0);
+
+    // Spaces and tabs after the last character do not count.
+    CHECK(refused(L"ab\x0A00 "));
+    CHECK(refused(L"ab\x0A01\t \t"));
+
+    // A Config tab save is refused the same way.
+    plugin.Put(Utf16File(file));
+    const std::string bytes = plugin.Bytes();
+    ConfigEdit::Load(plugin.name.c_str());
+    ConfigEdit::SetLive(plugin.name.c_str(), "S", "V", "\xe0\xa8\x81");
+    ConfigEdit::Commit(plugin.name.c_str(), "S", "V");
+    CHECK(plugin.Bytes() == bytes);
+    char shown[16] = {};
+    CHECK(ConfigEdit::Get(plugin.name.c_str(), "S", "V", shown, sizeof(shown)));
+    CHECK_STR(shown, "old");
 
     // U+4E0A, U+0A00 inside or ahead of other text, U+0D00, U+2000.
+    int number = 0;
     for (const char* value : { "\xe4\xb8\x8a", "ab\xe0\xa8\x80" "cd", "\xe0\xa8\x80" "ab",
                                "\xe0\xb4\x80", "\xe2\x80\x80" })
     {
-        const TextPlugin plugin(("ConfigEditText_readable" + std::to_string(number++)).c_str());
-        plugin.Put(Utf16File(file));
-        CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", value));
-        plugin.Register();
-        CHECK_STR(plugin.Read("Plain"), value);
-        CHECK_STR(plugin.Read("Utf8"), "keep");
+        const TextPlugin kept(("ConfigEditText_readable" + std::to_string(number++)).c_str());
+        kept.Put(Utf16File(L"[Text]\r\nPlain=old\r\nUtf8=keep\r\n"));
+        CHECK(kept.self.config->WriteString(&kept.self, "Text", "Plain", value));
+        kept.Register();
+        CHECK_STR(kept.Read("Plain"), value);
+        CHECK_STR(kept.Read("Utf8"), "keep");
     }
-
-    // The file as a whole is judged: with enough plain text ahead of it, a
-    // value refused above is stored.
-    std::wstring longFile = L"[Text]\r\n";
-    for (int i = 0; i < 40; ++i)
-        longFile += L"K" + std::to_wstring(i) + L"=0123456789\r\n";
-    longFile += file.substr(8);
-    const TextPlugin plugin("ConfigEditText_long16");
-    plugin.Put(Utf16File(longFile));
-    CHECK(plugin.self.config->WriteString(&plugin.self, "Text", "Plain", "\xe0\xa8\x81"));
-    plugin.Register();
-    CHECK_STR(plugin.Read("Plain"), "\xe0\xa8\x81");
-    CHECK_STR(plugin.Read("Utf8"), "keep");
 }
 
 // In a UTF-16 ini the Config tab shows the text and a save keeps all of it.

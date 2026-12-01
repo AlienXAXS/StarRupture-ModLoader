@@ -124,8 +124,9 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   a text or keybind setting; every other type gets its default back.
 - A plugin's `WriteString` returns false and leaves the file alone for a value it cannot store
   as given. In both kinds of ini the Config tab and a plugin's `ReadString` give the same text,
-  whichever of them wrote it. A write after which a UTF-16 ini would no longer be read as
-  UTF-16 is one the file cannot hold. A Config tab save the file cannot hold changes nothing: the file,
+  whichever of them wrote it. A UTF-16 ini cannot hold a value with U+0A0D, U+FFFE or U+FFFF, or one
+  whose last character (spaces and tabs aside) is in U+0A00 to U+0AFF, since those can stop it
+  being read as UTF-16. A Config tab save the file cannot hold changes nothing: the file,
   the tab and the last `OnConfigChanged` all give the stored value. Cases that depend on the system code page run on 1252 and print that
   they are skipped elsewhere.
 - `SetLive` changes the value and notifies without touching the file; `Commit` writes it; a second
