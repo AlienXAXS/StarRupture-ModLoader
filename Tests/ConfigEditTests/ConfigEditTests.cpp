@@ -614,6 +614,52 @@ static void Test_KeybindSettingsReachTheRegistry()
     }
 }
 
+// The label is asked for every frame: with nothing waiting, no setting is read.
+static void Test_KeybindLabelAsksOnlyWhenPending()
+{
+    const TextPlugin lantern("ConfigEditText_pending");
+    lantern.self.config->InitializeFromSchema(&lantern.self, &kLanternSchema);
+    ConfigEdit::Load(lantern.name.c_str());
+    TestDoubles::ResetRecordedCalls();
+    TestDoubles::hasPendingAnswer = false;
+    TestDoubles::needsReloadAnswer = true;
+
+    CHECK(!ConfigEdit::KeybindNeedsReload(lantern.name.c_str(), "Panel", "OpenKey"));
+    CHECK(TestDoubles::reloadQueries.empty());
+    TestDoubles::ResetRecordedCalls();
+}
+
+// A key the ini lacks is not a blank one: the plugin read its default.
+static void Test_KeybindMissingFromIniReadsAsDefault()
+{
+    const TextPlugin lantern("ConfigEditText_missing");
+    lantern.self.config->InitializeFromSchema(&lantern.self, &kLanternSchema);
+    const char* const name = lantern.name.c_str();
+    const std::wstring ini = IniPath(name);
+    WritePrivateProfileStringW(L"Panel", L"OpenKey", nullptr, ini.c_str());
+    WritePrivateProfileStringW(L"Lamp", L"FlashKey", nullptr, ini.c_str());
+    ConfigEdit::Load(name);
+    TestDoubles::ResetRecordedCalls();
+
+    ConfigEdit::KeybindNeedsReload(name, "Panel", "OpenKey");
+    CHECK(TestDoubles::reloadQueries.size() == 1);
+    if (TestDoubles::reloadQueries.size() == 1)
+        CHECK(!TestDoubles::reloadQueries[0].blank);
+
+    // Cleared: the default is the key to stop, and the other setting that is
+    // also missing still holds its default.
+    ConfigEdit::SetLive(name, "Panel", "OpenKey", "");
+    ConfigEdit::Commit(name, "Panel", "OpenKey");
+    CHECK(TestDoubles::rebindCalls.size() == 1);
+    if (TestDoubles::rebindCalls.size() == 1)
+    {
+        CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "F10");
+        CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "Lamp|FlashKey=F9;");
+    }
+    TestDoubles::ResetRecordedCalls();
+}
+
 // A plugin write is stored so that the file can hold it, or WriteString returns
 // false and leaves the file alone.
 static void Test_WriteReportsWhatItCannotStore()
@@ -931,6 +977,8 @@ int main()
     RunTest("HandlerMayCallBack",           Test_HandlerMayCallBack);
     RunTest("KeybindRebindOnCommit",        Test_KeybindRebindOnCommit);
     RunTest("KeybindSettingsReachRegistry", Test_KeybindSettingsReachTheRegistry);
+    RunTest("KeybindLabelOnlyWhenPending",  Test_KeybindLabelAsksOnlyWhenPending);
+    RunTest("KeybindMissingFromIni",        Test_KeybindMissingFromIniReadsAsDefault);
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
     RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
     RunTest("ReformatBlankValues",          Test_ReformatBlankValues);

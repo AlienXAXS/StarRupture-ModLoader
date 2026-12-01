@@ -37,6 +37,9 @@ namespace TestDoubles
     extern std::vector<RebindCall>   rebindCalls;
     extern std::vector<ReloadQuery>  reloadQueries;
 
+    // What the HasKeybindPending stand-in answers.
+    extern bool hasPendingAnswer;
+
     // What the KeybindNeedsReload stand-in answers.
     extern bool needsReloadAnswer;
 

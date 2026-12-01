@@ -893,13 +893,13 @@ namespace Hooks::Input
 
 		const auto onOld = [&](const NamedComboEntry& e)
 		{
-			return !IsWaiting(e) && e.module == owner && strcmp(e.comboStr, oldCombo) == 0;
+			return !IsWaiting(e) && e.module == owner && SameCombo(e.comboStr, oldCombo);
 		};
 
 		// When another entry holds the old key too, which registrations are this
 		// one's cannot be told, and moving the other's would take its key away.
-		// An entry out of step holds the key it is still on, whatever it shows;
-		// a clear also counts the entries that show the key.
+		// An entry holds the key it shows, and one out of step the key it is
+		// still on.
 		const auto holdsOld = [&](const std::string& value) { return SameCombo(value.c_str(), oldCombo); };
 		const bool held = !wasBlank && !SameCombo(oldCombo, newCombo) &&
 			(std::any_of(s_staleKeybinds.begin(), s_staleKeybinds.end(),
@@ -907,8 +907,8 @@ namespace Hooks::Input
 			             {
 				             return s.module == owner && holdsOld(s.appliedCombo);
 			             }) ||
-			 (clearing && std::any_of(otherSettings.begin(), otherSettings.end(),
-			                          [&](const KeybindSetting& s) { return holdsOld(s.value); })));
+			 std::any_of(otherSettings.begin(), otherSettings.end(),
+			             [&](const KeybindSetting& s) { return holdsOld(s.value); }));
 		if (held)
 		{
 			if (std::any_of(s_namedCombos.begin(), s_namedCombos.end(), onOld))

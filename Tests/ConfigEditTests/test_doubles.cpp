@@ -20,6 +20,7 @@ namespace TestDoubles
     std::vector<RebindCall>   rebindCalls;
     std::vector<ReloadQuery>  reloadQueries;
     bool                      needsReloadAnswer = false;
+    bool                      hasPendingAnswer = true;
 
     static const IPluginSelf* s_selves[2] = {};
 
@@ -29,6 +30,7 @@ namespace TestDoubles
         rebindCalls.clear();
         reloadQueries.clear();
         needsReloadAnswer = false;
+        hasPendingAnswer = true;
     }
 
     void SetPluginSelves(const IPluginSelf* a, const IPluginSelf* b)
@@ -69,7 +71,7 @@ namespace Hooks::Input
         TestDoubles::rebindCalls.push_back({ pluginName, settingId, oldCombo, newCombo, Joined(otherSettings) });
     }
 
-    bool HasKeybindPending(const char*) { return true; }
+    bool HasKeybindPending(const char*) { return TestDoubles::hasPendingAnswer; }
 
     bool KeybindNeedsReload(const char* pluginName, const char* settingId, bool blank,
                             const std::vector<KeybindSetting>& otherSettings)
