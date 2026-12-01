@@ -416,8 +416,9 @@ namespace PluginManager
 	// Set once InitAllLoadedPlugins has finished; GetDeclaredFeatures answers -1 before it.
 	static std::atomic<bool> g_featuresReady{ false };
 
-	// What the plugin list and the console say, in place of the buttons and as
-	// the refusal, while a plugin is inside its PluginShutdown (isUnloading).
+	// What a request on a record marked isUnloading is refused with. The plugin
+	// list and the console also say it in place of the buttons, except while a
+	// refused DLL is being freed.
 	static constexpr const char* kUnloadingNow = "This plugin is being unloaded right now.";
 	// An unload is also what the mod manager's Disable and Uninstall run, so its
 	// notes must not send anyone to RELOAD.
@@ -1416,9 +1417,9 @@ namespace PluginManager
 #endif
 	}
 
-	// Caller holds g_pluginLock. True while some plugin is inside its
-	// PluginShutdown on another thread (UnloadPlugin, ReloadPlugin): that thread
-	// is still using the record, so the record must not be freed.
+	// Caller holds g_pluginLock. True while some thread has released the lock and
+	// is still using a record (an unload or reload, or the free of a refused
+	// DLL), so the records must not be freed.
 	static bool AnyPluginUnloading()
 	{
 		if (g_recordsInUse > 0)
@@ -1440,9 +1441,9 @@ namespace PluginManager
 
 		EnterCriticalSection(&g_pluginLock);
 
-		// An unload that is already inside a PluginShutdown finishes first. The
-		// wait is bounded so a PluginShutdown that never returns cannot hold up
-		// the exit as well; its record is then left alone below.
+		// Work already going on without the lock finishes first. The wait is
+		// bounded so a PluginShutdown or a free that never returns cannot hold
+		// up the exit as well; a record still marked is then left alone below.
 		const ULONGLONG unloadDeadline = GetTickCount64() + 5000;
 		const auto waitForOthers = [unloadDeadline]
 		{
@@ -1456,7 +1457,7 @@ namespace PluginManager
 		waitForOthers();
 		for (const auto& plugin : g_loadedPlugins)
 			if (plugin->isUnloading)
-				ModLoaderLogger::LogError(L"%S is still inside its PluginShutdown after 5 s; continuing the shutdown without it",
+				ModLoaderLogger::LogError(L"%S is still being unloaded after 5 s; continuing the shutdown without it",
 					plugin->cachedName.c_str());
 
 		// By index: the lock is released while each one is freed.
@@ -1675,7 +1676,7 @@ namespace PluginManager
 
 				const bool world = ReloadPolicy::GameplayWorldRunning();
 				const std::string busy = BusyReasonOf(p);
-				// A plugin in the middle of its PluginShutdown has no buttons:
+				// A plugin in the middle of an unload has no buttons:
 				// the row says what is happening instead. Both blocks say it, as
 				// reloadBlock also covers RELOAD of a loaded plugin.
 				const std::string unloadWhy = unloading ? std::string(kUnloadingNow)
