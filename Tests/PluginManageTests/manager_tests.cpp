@@ -768,7 +768,9 @@ namespace
 	void RefusedScan()
 	{
 		std::string why;
+		TakeNameDrops();
 		Expect(UnloadPlugin(IndexOf("B"), &why) && Count("detach B") == 1, "refused scan: B unloads: " + why);
+		Expect(!TakeNameDrops().empty(), "refused scan: an unload drops what is kept by name");
 		TakeCallbackDrops();
 		RefuseHookScans();
 		ReloadPlugin(IndexOf("B"), &why);
@@ -777,6 +779,9 @@ namespace
 		const std::vector<std::string> drops = TakeCallbackDrops();
 		Expect(drops == std::vector<std::string>{ "B" },
 			"refused scan: its config callbacks are dropped once, before the free, got " + std::to_string(drops.size()));
+		const std::vector<std::string> byName = TakeNameDrops();
+		Expect(byName.empty(), "refused scan: nothing is dropped by name alone, which could be another plugin's, got " +
+			std::to_string(byName.size()));
 	}
 
 	struct Step { const char* name; void (*run)(); };

@@ -27,6 +27,10 @@ void RefuseHookScans();
 // of that name was still mapped, one entry per drop. Clears the list.
 std::vector<std::string> TakeCallbackDrops();
 
+// The drops the manager made by plugin name alone: the stand-in registry and the
+// name, one entry per drop. Clears the list.
+std::vector<std::string> TakeNameDrops();
+
 // Copies the test and its plugin into a folder under root and runs the manager
 // steps there, one process per game start. Adds every start's checks to the
 // totals; a start that fails or reports no checks adds at least one failure.

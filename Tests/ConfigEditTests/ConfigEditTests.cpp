@@ -1948,7 +1948,7 @@ static void Test_UnloadPathsPurgeCallbacks()
     CHECK(src.find("FreeLibrary(") == std::string::npos);
 
     // ForgetRegistrations drops the plugin's OnConfigChanged callbacks.
-    const std::string forget = FunctionBody(src, "static void ForgetRegistrations(LoadedPlugin& p)");
+    const std::string forget = FunctionBody(src, "static void ForgetRegistrations(LoadedPlugin& p, bool hadHooks)");
     const size_t dropped = forget.find("ConfigNotify::Forget(&p.self);");
     CHECK(dropped != std::string::npos);
     CHECK(dropped < forget.find("#ifdef MODLOADER_CLIENT_BUILD"));   // on every build
@@ -1957,14 +1957,15 @@ static void Test_UnloadPathsPurgeCallbacks()
     CHECK(schema != std::string::npos);
     CHECK(schema < forget.find("#ifdef MODLOADER_CLIENT_BUILD"));
 
-    // A plugin refused at the hook scan had the config interface: everything is
-    // dropped while the record still has the module, before the DLL is freed.
+    // A plugin refused at the hook scan had the config interface: what it can
+    // have registered is dropped while the record still has the module, before
+    // the DLL is freed. It never had the hooks, so nothing goes by name alone.
     const std::string init = FunctionBody(src, "static bool InitPluginRecord(LoadedPlugin& plugin)");
     const size_t refusedAt = init.find("if (!resolved)");
     CHECK(refusedAt != std::string::npos);
     const std::string refused = refusedAt == std::string::npos
         ? "" : init.substr(refusedAt, init.find("return false;", refusedAt) - refusedAt);
-    const size_t refusedDrop   = refused.find("ForgetRegistrations(plugin);");
+    const size_t refusedDrop   = refused.find("ForgetRegistrations(plugin, false);");
     const size_t refusedEntry  = refused.find("ForgetEntryPoints(plugin);");
     const size_t refusedFree   = refused.find("FreeRefused(");
     CHECK(refusedDrop != std::string::npos);

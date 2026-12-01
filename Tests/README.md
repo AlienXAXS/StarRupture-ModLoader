@@ -160,7 +160,7 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 - A hand-edited INI that spells a section or key in another case still applies its Block state on load.
 - Forgetting a plugin's `OnConfigChanged` callbacks drops its own and leaves the next plugin's alone, and `FreeShutDownPlugin` (which every unload and reload frees through) calls `ForgetRegistrations` before it waits at the call gate and again before the free, which in turn calls that. The loader's plugin manager cannot be linked into a console program, so the second half is checked by reading `plugin_manager.cpp`; deleting any of those calls fails the test. The same source check covers the schema drop in
   `ForgetRegistrations`, the one call to it for a plugin refused at the hook scan (before its DLL is
-  freed), and that the lookup after a plugin starts and the one for the settings rows ask by the plugin and its DLL.
+  freed, skipping the drops by name), and that the lookup after a plugin starts and the one for the settings rows ask by the plugin and its DLL.
 - A thread that takes a call gate scope, looks a schema up and reads it later holds off the free of
   the module the schema lives in, even after the schema is forgotten. The schema is built in a page
   of its own and the "free" takes all access to the page away. In the control case the reader takes
@@ -899,8 +899,9 @@ and 18 game starts, each start a process of its own, so a restart is a real one.
   asks with. The lookup the Client build makes after a plugin starts, for its keybind blocking flags, goes to a
   stand-in that does nothing; ConfigEditTests checks that call by reading `plugin_manager.cpp`.
 - A plugin the hook scan refuses on a reload has its `OnConfigChanged` callbacks dropped once, while its DLL is
-  still loaded, and then the DLL is freed without the plugin starting. The hook report is a stand-in that refuses
-  when told to.
+  still loaded, and then the DLL is freed without the plugin starting. Nothing is dropped by plugin name alone
+  there: the refused plugin never had the hooks such entries come through, so any under its name are another
+  plugin's. The hook report is a stand-in that refuses when told to.
 - While a plugin call has not returned, UNLOAD, RELOAD and Disable change nothing and ask for a retry (the
   unload notes never name RELOAD), a plugin disabled that way is refused a RELOAD with its reason in the plugin
   list, a plugin that cannot unload gets that reason instead, and UNLOAD works once
@@ -915,7 +916,7 @@ build\tests\plugin_manage_tests.exe
 ```
 
 It prints one line per failed check and a total, and exits 0 when every check passes. The last run was
-`745 checks, 0 failed`.
+`747 checks, 0 failed`.
 
 ## ImageShrinkTests
 

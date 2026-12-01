@@ -57,6 +57,7 @@ namespace
 	std::vector<Declared> g_schemas;
 	bool g_refuseScans = false;
 	std::vector<std::string> g_callbackDrops;
+	std::vector<std::string> g_nameDrops;
 
 	bool IsFor(const Declared& declared, const IPluginSelf* self, HMODULE module)
 	{
@@ -84,6 +85,11 @@ void RefuseHookScans()
 std::vector<std::string> TakeCallbackDrops()
 {
 	return std::exchange(g_callbackDrops, {});
+}
+
+std::vector<std::string> TakeNameDrops()
+{
+	return std::exchange(g_nameDrops, {});
 }
 
 const void* RegisteredCutQuery()
@@ -215,15 +221,15 @@ namespace PreloadManager
 	std::vector<std::string> FindNewDlls() { return {}; }
 }
 
-namespace GameMenu::Registry { void ForgetPlugin(const char*) {} }
+namespace GameMenu::Registry { void ForgetPlugin(const char* name) { g_nameDrops.push_back(std::string("menu ") + name); } }
 namespace NetworkChannel { void PluginFeaturesDeclared() {} }
 namespace Hooks::Broker { void SetCutQuery(CutQuery query) { g_cutQuery = reinterpret_cast<const void*>(query); } }
-namespace Hooks::Input { void ForgetPluginBlocking(const char*) {} }
+namespace Hooks::Input { void ForgetPluginBlocking(const char* name) { g_nameDrops.push_back(std::string("keys ") + name); } }
 namespace Hooks::MouseWheel { void ForgetModule(HMODULE) {} }
 namespace Hooks::Broker { size_t RetireModule(HMODULE, size_t) { return 0; } }
 namespace ImageLibrary { void ForgetPlugin(const IPluginSelf*) {} }
-namespace PakRegistry { void ForgetPlugin(const char*) {} }
-namespace PluginConsole { void ForgetPlugin(const char*) {} }
+namespace PakRegistry { void ForgetPlugin(const char* name) { g_nameDrops.push_back(std::string("pak ") + name); } }
+namespace PluginConsole { void ForgetPlugin(const char* name) { g_nameDrops.push_back(std::string("console ") + name); } }
 namespace PluginCatalog { int CopyAccessorText(char*, size_t) { return 0; } }
 namespace UIState { void ForgetModule(HMODULE) {} }
 

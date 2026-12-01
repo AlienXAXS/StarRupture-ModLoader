@@ -1118,7 +1118,7 @@ namespace PluginManager
 	}
 
 	static bool ShutDownAndFree(LoadedPlugin& p);
-	static void ForgetRegistrations(LoadedPlugin&);
+	static void ForgetRegistrations(LoadedPlugin&, bool hadHooks = true);
 	static void SayStillBusy(const std::string& name, const char* note, std::string* refusal);
 
 	// What the plugin says it is busy with. A plugin that crashed and was
@@ -1172,9 +1172,9 @@ namespace PluginManager
 			// half-committed plugin resident is how a stale detour outlives its
 			// module.
 			plugin.hookScanFailed = true;
-			// It had the config interface, so it may have registered a schema
-			// and OnConfigChanged callbacks.
-			ForgetRegistrations(plugin);
+			// It had the config and scanner interfaces, so it may have
+			// registered a schema, OnConfigChanged callbacks and features.
+			ForgetRegistrations(plugin, false);
 			// Forgotten first: the lock is released while the DLL is freed.
 			const HMODULE refused = plugin.hModule;
 			ForgetEntryPoints(plugin);
@@ -1314,7 +1314,11 @@ namespace PluginManager
 	// This drops what is registered or queued and waits for nothing, so it may
 	// be called with the plugin lock held; PluginCallGate waits for the calls
 	// already running.
-	static void ForgetRegistrations(LoadedPlugin& p)
+	//
+	// What is kept by plugin name alone is registered through self->hooks. For a
+	// plugin that never had it (hadHooks false) those drops are skipped: any
+	// entry under its name is another plugin's.
+	static void ForgetRegistrations(LoadedPlugin& p, bool hadHooks)
 	{
 		// The schema the config manager cached lives inside this module.
 		ModLoaderLogger::ForgetPluginSchema(&p.self, p.hModule);
@@ -1333,8 +1337,11 @@ namespace PluginManager
 		// console front-ends and the game's own menu would go on listing it and
 		// happily call it. Pak mounts are NOT unmounted here -- see
 		// pak_registry.h -- but their callbacks into this module go.
-		PluginConsole::ForgetPlugin(p.cachedName.c_str());
-		PakRegistry::ForgetPlugin(p.cachedName.c_str());
+		if (hadHooks)
+		{
+			PluginConsole::ForgetPlugin(p.cachedName.c_str());
+			PakRegistry::ForgetPlugin(p.cachedName.c_str());
+		}
 
 		// Every game-event, tick, input, network and HTTP callback.
 		ModLoaderLogger::ForgetPluginCallbacks(p.hModule);
@@ -1348,12 +1355,14 @@ namespace PluginManager
 		// registries keep its descriptor and renderFn, both inside the module.
 		UI::PluginPanelRegistry::ForgetModule(p.hModule, 0);
 		UI::PluginWidgetRegistry::ForgetModule(p.hModule, 0);
-		GameMenu::Registry::ForgetPlugin(p.cachedName.c_str());
+		if (hadHooks)
+			GameMenu::Registry::ForgetPlugin(p.cachedName.c_str());
 		Hooks::MouseWheel::ForgetModule(p.hModule);
 		UIState::ForgetModule(p.hModule);
 		// The keys it asked the game not to see: a plugin that is gone must not
 		// go on swallowing them. Loading it again applies its INI's Block flags.
-		Hooks::Input::ForgetPluginBlocking(p.cachedName.c_str());
+		if (hadHooks)
+			Hooks::Input::ForgetPluginBlocking(p.cachedName.c_str());
 		// The image sets it said it draws from. Its images stay: they belong to
 		// the session, not to the plugin.
 		ImageLibrary::ForgetPlugin(&p.self);
