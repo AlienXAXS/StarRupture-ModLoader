@@ -474,6 +474,49 @@ static void Test_List()
     CHECK(!Logged(L"madeup"));
 }
 
+static void Test_ListCutOnCharacters()
+{
+    // Two, three and four byte characters in a description, a default and a value.
+    // The value is one byte of the system code page: this assumes 1252.
+    g_source.plugins = { { "CutList", "1.0", {
+        S("Sec", "Name", ConfigValueType::String, "\xE2\x82\xAC\xF0\x9F\x98\x80z",
+          "Gr\xC3\xB6\xC3\x9F" "e \xE2\x82\xAC \xF0\x9F\x98\x80") } } };
+    NewIni("CutList", "[Sec]\r\nName=caf\xE9 \xE9\xE9\r\n");
+
+    const std::string full = List();
+    CHECK(full.find("caf\xC3\xA9 \xC3\xA9\xC3\xA9") != std::string::npos);
+    CHECK(full.find("\xE2\x82\xAC\xF0\x9F\x98\x80z") != std::string::npos);
+
+    IPluginConfigAdmin* admin = ConfigAdmin::Table();
+    const int length = static_cast<int>(full.size());
+    int wrong = 0;
+    for (size_t size = 0; size <= full.size() + 1; ++size)
+    {
+        std::string buf(full.size() + 2, '#');
+        const int result = admin->ListSettings(buf.data(), size);
+        std::string expected(buf.size(), '#');
+        if (size > 0)
+        {
+            size_t end = size - 1 < full.size() ? size - 1 : full.size();
+            while (end > 0 && end < full.size() && (static_cast<unsigned char>(full[end]) & 0xC0) == 0x80)
+                --end;
+            expected.replace(0, end, full, 0, end);
+            expected[end] = '\0';
+        }
+        if (result != length || buf != expected)
+            ++wrong;
+    }
+    if (wrong)
+        printf("    %d buffer sizes gave a wrong cut\n", wrong);
+    CHECK(wrong == 0);
+
+    // A size past what an int holds still copies the whole text.
+    std::string buf(full.size() + 1, '#');
+    CHECK(admin->ListSettings(buf.data(), SIZE_MAX) == length);
+    CHECK(buf == full + '\0');
+    CHECK(admin->ListSettings(nullptr, SIZE_MAX) == length);
+}
+
 static void Test_Get()
 {
     g_source.plugins = { { "GetOne", "1.0", {
@@ -997,6 +1040,7 @@ int main()
     RunTest("NotReady", Test_NotReady);   // first: it sets the source
     RunTest("WrongThread", Test_WrongThread);
     RunTest("List", Test_List);
+    RunTest("ListCutOnCharacters", Test_ListCutOnCharacters);
     RunTest("Get", Test_Get);
     RunTest("ReadsLeaveTheCacheAlone", Test_ReadsLeaveTheCacheAlone);
     RunTest("Set", Test_Set);

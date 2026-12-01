@@ -240,7 +240,10 @@ namespace ConfigAdmin
 					if (setting.type != ConfigValueType::Hidden)
 						AppendRow(text, plugin.name, setting);
 			}
-			return DeclaredFeaturesText::CopyCut(text, buf, size);
+			if (buf && size > 0)
+				ModLoaderLogger::CopyToPlugin(text, buf,
+					static_cast<int>(size < INT_MAX ? size : INT_MAX));
+			return static_cast<int>(text.size());
 		}
 
 		int GetSetting(const char* plugin, const char* section, const char* key, char* out, size_t size)
