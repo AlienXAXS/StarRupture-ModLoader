@@ -24,12 +24,9 @@ namespace ModLoaderLogger
 	// other only those of the system code page.
 	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
 
-	// True if WriteStringForPlugin would find the INI able to hold this text.
-	// Leaves the INI alone.
-	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value);
-
 	// What the named plugin's own ReadString would give for the file as it is
-	// now, past any cached value.
+	// now, past any cached value. False, leaving out alone, while the file cannot
+	// be read.
 	bool ReadStoredStringForPlugin(const char* pluginName, const char* section, const char* key,
 	                               const char* defaultValue, std::string& out);
 

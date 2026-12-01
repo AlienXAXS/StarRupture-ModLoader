@@ -205,22 +205,6 @@ namespace ModLoaderLogger
 		return FitsCodePage(out.section) && FitsCodePage(out.key) && FitsCodePage(out.value);
 	}
 
-	bool CanStoreStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
-	{
-		IPluginSelf self = {};
-		self.name = pluginName;
-		wchar_t configPath[MAX_PATH];
-		if (!g_configInitialized || !section || !key || !value ||
-			!GetPluginConfigPath(&self, configPath, MAX_PATH))
-			return false;
-
-		IniText text;
-		EnterCriticalSection(&g_configLock);
-		const bool storable = PrepareIniText(configPath, section, key, value, text);
-		LeaveCriticalSection(&g_configLock);
-		return storable;
-	}
-
 	bool WriteStringForPlugin(const char* pluginName, const char* section, const char* key, const char* value)
 	{
 		IPluginSelf self = {};
@@ -254,6 +238,18 @@ namespace ModLoaderLogger
 		return result != 0;
 	}
 
+	// False while the file is there but cannot be opened, as when another program
+	// holds it. The profile API then makes every key look missing.
+	static bool CanOpenForRead(const wchar_t* path)
+	{
+		const HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file == INVALID_HANDLE_VALUE)
+			return GetLastError() == ERROR_FILE_NOT_FOUND;
+		CloseHandle(file);
+		return true;
+	}
+
 	bool ReadStoredStringForPlugin(const char* pluginName, const char* section, const char* key,
 	                               const char* defaultValue, std::string& out)
 	{
@@ -263,18 +259,23 @@ namespace ModLoaderLogger
 		if (!g_configInitialized || !GetPluginConfigPath(&self, configPath, MAX_PATH))
 			return false;
 
-		// A cached value can outlast an outside change to the file for a short
-		// while.
-		EnterCriticalSection(&g_configLock);
-		g_fileCache.erase(configPath);
-		LeaveCriticalSection(&g_configLock);
-
 		// Room for the longest value a read gets, as UTF-8.
 		char value[1024 * 3] = {};
-		if (!ConfigReadString(&self, section, key, value, sizeof(value), defaultValue))
-			return false;
-		out = value;
-		return true;
+
+		EnterCriticalSection(&g_configLock);
+		bool read = CanOpenForRead(configPath);
+		if (read)
+		{
+			// A cached value can outlast an outside change to the file for a
+			// short while.
+			g_fileCache.erase(configPath);
+			read = ConfigReadString(&self, section, key, value, sizeof(value), defaultValue);
+		}
+		LeaveCriticalSection(&g_configLock);
+
+		if (read)
+			out = value;
+		return read;
 	}
 
 	static bool ConfigWriteString(const IPluginSelf* self, const char* section, const char* key, const char* value)

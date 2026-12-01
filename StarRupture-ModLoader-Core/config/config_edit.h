@@ -51,8 +51,8 @@ namespace ConfigEdit
 namespace ConfigEdit
 {
     // One INI value, as UTF-8. Fixed-size so a UI can hand `value` straight to
-    // an ImGui text input. 255 characters of an INI can take three times as many
-    // bytes.
+    // an ImGui text input. A read gives up to 1023 UTF-16 units, so a longer
+    // value than `value` holds is cut after a whole character.
     struct Entry
     {
         char section[64];
