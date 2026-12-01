@@ -41,6 +41,14 @@ namespace ModLoaderLogger
 	bool PeekStringForPlugin(const char* pluginName, const char* section, const char* key, const char* defaultValue,
 	                         std::string& out);
 
+	// Gives what the named plugin's own ReadInt would, with defaultValue as its
+	// default.
+	bool PeekIntForPlugin(const char* pluginName, const char* section, const char* key, int defaultValue, int& out);
+
+	// The number ReadFloat makes of a stored value. It only reads as much of the
+	// text as its buffer holds.
+	float ReadFloatFromText(const std::string& text);
+
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
 	// The pointer is only good while the plugin stays loaded.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);

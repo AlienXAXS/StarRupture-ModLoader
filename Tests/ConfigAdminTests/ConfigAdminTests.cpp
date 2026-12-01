@@ -727,6 +727,80 @@ static void Test_SetNumbersReadBack()
     }
 }
 
+// Text edited by hand can be one number as a whole and another to the owner's
+// ReadInt or ReadFloat. The owner's read decides what "already" means.
+static void Test_SetJudgedAsTheOwnerReads()
+{
+    // 34 characters: 320 as a whole, 32 through ReadFloat's 31.
+    const std::string cut = "32." + std::string(29, '0') + "e1";
+    // 32 characters: 5 as a whole, 0 through ReadFloat's 31.
+    const std::string zeros = std::string(31, '0') + "5";
+
+    g_source.plugins = { { "AsRead", "1.0", {
+        S("Sec", "Exp", ConfigValueType::Integer, "0"),
+        S("Sec", "ExpSame", ConfigValueType::Integer, "0"),
+        S("Sec", "Hex", ConfigValueType::Integer, "0"),
+        S("Sec", "Wide", ConfigValueType::Integer, "0"),
+        S("Sec", "Padded", ConfigValueType::Integer, "0"),
+        S("Sec", "Words", ConfigValueType::Integer, "0"),
+        S("Sec", "Cut", ConfigValueType::Float, "0"),
+        S("Sec", "CutSame", ConfigValueType::Float, "0"),
+        S("Sec", "Zeros", ConfigValueType::Float, "0"),
+        S("Sec", "Close", ConfigValueType::Float, "0"),
+        S("Sec", "Text", ConfigValueType::Float, "0") } } };
+    const std::string ini = "[Sec]\r\nExp=1e1\r\nExpSame=1e1\r\nHex=0x10\r\nWide=4294967297\r\nPadded=007\r\n"
+                            "Words=none\r\nCut=" + cut + "\r\nCutSame=" + cut + "\r\nZeros=" + zeros +
+                            "\r\nClose=0.1000000001\r\nText=none\r\n";
+    NewIni("AsRead", ini);
+    const IPluginSelf* owner = SelfFor("AsRead");
+    const auto readInt = [owner](const char* key) { return owner->config->ReadInt(owner, "Sec", key, -12345); };
+    const auto readFloat = [owner](const char* key) { return owner->config->ReadFloat(owner, "Sec", key, -12345.0f); };
+
+    CHECK(readInt("Exp") == 1);
+    CHECK(readFloat("Cut") == 32.0f);
+    CHECK(readFloat("Zeros") == 0.0f);
+
+    // What the owner already reads is left as it is.
+    for (const unsigned flags : { PLUGIN_CONFIG_SET_CHECK_ONLY, 0u })
+    {
+        CHECK(Set("AsRead", "Sec", "ExpSame", "1", flags) == 1);
+        CHECK(Set("AsRead", "Sec", "Padded", "7", flags) == 1);
+        CHECK(Set("AsRead", "Sec", "CutSame", "32", flags) == 1);
+        CHECK(Set("AsRead", "Sec", "Close", "0.1", flags) == 1);
+    }
+    CHECK(FileBytes("AsRead") == ini);
+
+    // What it reads as something else is written.
+    for (const auto& [key, value] : { std::pair<const char*, int>{ "Exp", 10 }, { "Words", 0 } })
+    {
+        const std::string text = std::to_string(value);
+        CHECK(Set("AsRead", "Sec", key, text.c_str(), PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+        CHECK(Set("AsRead", "Sec", key, text.c_str()) == 0);
+        CHECK(Got("AsRead", "Sec", key) == text);
+        CHECK(readInt(key) == value);
+        CHECK(Set("AsRead", "Sec", key, text.c_str()) == 1);
+    }
+    for (const auto& [key, value] : { std::pair<const char*, const char*>{ "Cut", "320" }, { "Zeros", "5" },
+                                      { "Text", "0" } })
+    {
+        CHECK(Set("AsRead", "Sec", key, value, PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+        CHECK(Set("AsRead", "Sec", key, value) == 0);
+        CHECK(Got("AsRead", "Sec", key) == value);
+        CHECK(readFloat(key) == static_cast<float>(atof(value)));
+        CHECK(Set("AsRead", "Sec", key, value) == 1);
+    }
+
+    // However Windows reads these as integers, the answer follows it.
+    for (const auto& [key, value] : { std::pair<const char*, int>{ "Hex", 16 }, { "Wide", 1 } })
+    {
+        const std::string text = std::to_string(value);
+        const int answer = readInt(key) == value ? 1 : 0;
+        CHECK(Set("AsRead", "Sec", key, text.c_str(), PLUGIN_CONFIG_SET_CHECK_ONLY) == answer);
+        CHECK(Set("AsRead", "Sec", key, text.c_str()) == answer);
+        CHECK(readInt(key) == value);
+    }
+}
+
 static void Test_SetUtf16Ini()
 {
     g_source.plugins = { { "Wide", "1.0", { S("Sec", "Name", ConfigValueType::String, "") } } };
@@ -817,6 +891,7 @@ int main()
     RunTest("Set", Test_Set);
     RunTest("SetRefused", Test_SetRefused);
     RunTest("SetNumbersReadBack", Test_SetNumbersReadBack);
+    RunTest("SetJudgedAsTheOwnerReads", Test_SetJudgedAsTheOwnerReads);
     RunTest("SetUtf16Ini", Test_SetUtf16Ini);
     RunTest("WriteFailed", Test_WriteFailed);
     RunTest("Busy", Test_Busy);

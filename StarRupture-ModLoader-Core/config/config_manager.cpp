@@ -158,6 +158,36 @@ namespace ModLoaderLogger
 		return true;
 	}
 
+	bool PeekIntForPlugin(const char* pluginName, const char* section, const char* key, int defaultValue, int& out)
+	{
+		if (!g_configInitialized || !pluginName || !section || !key)
+			return false;
+
+		wchar_t configPath[MAX_PATH];
+		if (!GetPluginConfigPath(pluginName, configPath, MAX_PATH))
+			return false;
+
+		// Convert to wide strings
+		wchar_t wSection[256], wKey[256];
+		MultiByteToWideChar(CP_UTF8, 0, section, -1, wSection, 256);
+		MultiByteToWideChar(CP_UTF8, 0, key, -1, wKey, 256);
+
+		EnterCriticalSection(&g_configLock);
+		out = GetPrivateProfileIntW(wSection, wKey, defaultValue, configPath);
+		LeaveCriticalSection(&g_configLock);
+		return true;
+	}
+
+	// ReadFloat reads this much of a stored value, the terminating NUL included.
+	static constexpr int kReadFloatBytes = 32;
+
+	float ReadFloatFromText(const std::string& text)
+	{
+		char read[kReadFloatBytes];
+		CopyToPlugin(text, read, sizeof(read));
+		return static_cast<float>(atof(read));
+	}
+
 	// Implementation functions
 	static bool ConfigReadString(const IPluginSelf* self, const char* section, const char* key, char* outValue,
 	                             int maxLen, const char* defaultValue)
@@ -326,22 +356,9 @@ namespace ModLoaderLogger
 
 	static int ConfigReadInt(const IPluginSelf* self, const char* section, const char* key, int defaultValue)
 	{
-		if (!g_configInitialized || !self || !self->name || !section || !key)
-			return defaultValue;
-
-		wchar_t configPath[MAX_PATH];
-		if (!GetPluginConfigPath(self->name, configPath, MAX_PATH))
-			return defaultValue;
-
-		// Convert to wide strings
-		wchar_t wSection[256], wKey[256];
-		MultiByteToWideChar(CP_UTF8, 0, section, -1, wSection, 256);
-		MultiByteToWideChar(CP_UTF8, 0, key, -1, wKey, 256);
-
-		EnterCriticalSection(&g_configLock);
-		int value = GetPrivateProfileIntW(wSection, wKey, defaultValue, configPath);
-		LeaveCriticalSection(&g_configLock);
-
+		int value = defaultValue;
+		if (self)
+			PeekIntForPlugin(self->name, section, key, defaultValue, value);
 		return value;
 	}
 
@@ -357,11 +374,11 @@ namespace ModLoaderLogger
 		char defaultStr[32];
 		snprintf(defaultStr, sizeof(defaultStr), "%.6f", defaultValue);
 
-		char valueStr[32];
+		char valueStr[kReadFloatBytes];
 		if (!ConfigReadString(self, section, key, valueStr, sizeof(valueStr), defaultStr))
 			return defaultValue;
 
-		return static_cast<float>(atof(valueStr));
+		return ReadFloatFromText(valueStr);
 	}
 
 	static bool ConfigWriteFloat(const IPluginSelf* self, const char* section, const char* key, float value)

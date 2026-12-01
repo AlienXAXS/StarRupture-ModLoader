@@ -4626,7 +4626,9 @@ static_assert(sizeof(IPluginRegistry)                        == 3 * sizeof(void*
 // GetSetting gives one value, unescaped, as the owner's ReadString would.
 //
 // SetSetting returns 0 when it changed the value, 1 when it already was that
-// value (numbers compared by value, anything else as text), or a code below.
+// value, or a code below. An integer or float is compared as the number the
+// owner's ReadInt or ReadFloat gives, and stored text that is no number never
+// matches; anything else is compared as text.
 // The owner hears of a change through its change callbacks. A value is refused
 // rather than adjusted: one outside its type or range, one with a control
 // character, a String of 768 bytes or more, one with a space at either end or

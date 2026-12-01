@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -102,6 +103,31 @@ namespace ConfigAdmin
 			if (static_cast<unsigned char>(text.front()) <= 0x20 || static_cast<unsigned char>(text.back()) <= 0x20)
 				return false;
 			return !(text.size() >= 2 && text.front() == text.back() && (text.front() == '"' || text.front() == '\''));
+		}
+
+		// True if the ini already holds the value stored, so there is nothing to
+		// write. current is its text and stored the checked text to store. A
+		// number is judged as the owner's ReadInt or ReadFloat gives it, which can
+		// differ from what the whole text says. Text that is no number never
+		// counts as one, whatever those reads make of it.
+		bool AlreadyHolds(const std::string& plugin, const Setting& setting, const std::string& current,
+		                  const std::string& stored)
+		{
+			if (setting.type != ConfigValueType::Integer && setting.type != ConfigValueType::Float)
+				return current == stored;
+
+			char* end = nullptr;
+			std::strtod(current.c_str(), &end);
+			if (end == current.c_str() || *end != '\0')
+				return false;
+
+			if (setting.type == ConfigValueType::Float)
+				return ModLoaderLogger::ReadFloatFromText(current) == ModLoaderLogger::ReadFloatFromText(stored);
+
+			int read = 0;
+			return ModLoaderLogger::PeekIntForPlugin(plugin.c_str(), setting.section.c_str(), setting.key.c_str(),
+					atoi(setting.defaultValue.c_str()), read) &&
+				read == atoi(stored.c_str());
 		}
 
 		std::string Escape(const std::string& text)
@@ -256,8 +282,7 @@ namespace ConfigAdmin
 			std::string current;
 			if (!Peek(owner, setting, current))
 				return PLUGIN_CONFIG_ADMIN_NOT_READY;
-			const bool numeric = setting.type == ConfigValueType::Integer || setting.type == ConfigValueType::Float;
-			if (numeric ? ConfigEdit::SameValue(current.c_str(), stored.c_str()) : current == stored)
+			if (AlreadyHolds(owner, setting, current, stored))
 				return 1;
 			if (flags & PLUGIN_CONFIG_SET_CHECK_ONLY)
 				return 0;
