@@ -122,7 +122,7 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 - Registering a schema over an ini that is plain ASCII, UTF-8 bytes, code page bytes, both, or
   UTF-16 changes no value the plugin reads and no value's bytes. An empty value stays empty for
   a text or keybind setting; every other type gets its default back.
-- A plugin's `WriteString`, and `WriteStringForPlugin` under it, return false and leaves the file alone for a value it cannot store as
+- A plugin's `WriteString`, and `WriteStringForPlugin` under it, return false and leave the file alone for a value it cannot store as
   given. In both kinds of ini the Config tab and a plugin's `ReadString` give the same text,
   whichever of them wrote it.
 - A UTF-16 ini cannot hold a value with U+0A0D, U+FFFE or U+FFFF, or one whose last character

@@ -868,9 +868,17 @@ static void Test_SetUtf16Ini()
     NewIni("Wide", std::string(reinterpret_cast<const char*>(text), (std::size(text) - 1) * sizeof(wchar_t)));
     g_heard.clear();
 
-    // U+0A00 and U+0A0D can read back as nothing.
+    // U+0A0D and U+FFFF anywhere, or U+0A00 at the end, can stop the file being
+    // read as UTF-16.
     REFUSED("Wide", "Sec", "Name", "\xE0\xA8\x80", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
     REFUSED("Wide", "Sec", "Name", "a\xE0\xA8\x8D", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Wide", "Sec", "Name", "\xEF\xBF\xBF" "a", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    // U+0A00 ahead of other text is kept.
+    const char* ahead = "\xE0\xA8\x80" "a";
+    CHECK(Set("Wide", "Sec", "Name", ahead, PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("Wide", "Sec", "Name", ahead) == 0);
+    CHECK(Got("Wide", "Sec", "Name") == ahead);
 
     CHECK(Set("Wide", "Sec", "Name", "\xE4\xB8\xAD", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
     CHECK(Set("Wide", "Sec", "Name", "\xE4\xB8\xAD") == 0);
