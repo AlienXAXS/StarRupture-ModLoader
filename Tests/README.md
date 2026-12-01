@@ -910,7 +910,7 @@ build\tests\plugin_manage_tests.exe
 ```
 
 It prints one line per failed check and a total, and exits 0 when every check passes. The last run was
-`656 checks, 0 failed`.
+`736 checks, 0 failed`.
 
 ## ImageShrinkTests
 

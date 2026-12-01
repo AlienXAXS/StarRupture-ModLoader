@@ -45,7 +45,8 @@ namespace ModLoaderLogger
 	static CRITICAL_SECTION g_schemaLock;
 	//
 	// Two loaded plugins can report the same name, so an entry also records whose
-	// it is, and a registration or a drop by one never touches the other's.
+	// it is. One's registration never replaces the other's, and dropping one's
+	// leaves the other's unless that schema is in no DLL.
 	struct SchemaEntry
 	{
 		std::string name;
