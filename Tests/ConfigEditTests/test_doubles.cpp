@@ -2,7 +2,8 @@
 // so the tests run as a plain console program with no game and no plugin DLLs.
 //
 // The code under test is compiled from the loader source as it is:
-//   config/config_edit.cpp, config/config_manager.cpp, UI/plugin_panel_registry.cpp
+//   config/config_admin.cpp, config/config_edit.cpp, config/config_manager.cpp,
+//   config/config_value_check.cpp, UI/plugin_panel_registry.cpp
 // Only what those reach outward to is replaced here.
 #include "test_doubles.h"
 
@@ -13,6 +14,9 @@
 
 #include <cstring>
 #include "hooks/hook_broker.h"
+
+// The tests run on one thread, which stands for the game thread.
+namespace GameThreadDispatch { bool IsGameThread() { return true; } }
 
 namespace TestDoubles
 {

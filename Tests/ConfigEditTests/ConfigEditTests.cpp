@@ -5,6 +5,7 @@
 // source files; test_doubles.cpp replaces only what they call out to.
 #include "test_doubles.h"
 
+#include "config/config_admin.h"
 #include "config/config_manager.h"
 #include "config/config_edit.h"
 #include "config/config_notify.h"
@@ -1985,6 +1986,95 @@ static void Test_SameValueComparesNumbers()
     CHECK(!ConfigEdit::SameValue("ABC", "abc"));
 }
 
+// One running plugin with the settings of kRefusedSchema, as the settings
+// interface sees it.
+struct BoundSource : ConfigAdmin::Source
+{
+    std::string name;
+    bool Ready() override { return true; }
+    std::vector<ConfigAdmin::Plugin> Running() override
+    {
+        std::vector<ConfigAdmin::Setting> settings;
+        for (const ConfigEntry& entry : kRefusedEntries)
+            settings.push_back({ entry.section, entry.key, entry.type, entry.defaultValue, entry.description,
+                                 entry.rangeMin, entry.rangeMax });
+        return { { name, "1.0", settings } };
+    }
+};
+
+static BoundSource g_boundSource;
+
+static int InterfaceSet(const TextPlugin& plugin, const char* key, const char* value)
+{
+    g_boundSource.name = plugin.name;
+    ConfigAdmin::SetSource(&g_boundSource);
+    return ConfigAdmin::Table()->SetSetting(&plugin.self, plugin.name.c_str(), "Text", key, value, 0);
+}
+
+static HANDLE HoldIni(const TextPlugin& plugin)
+{
+    return CreateFileW(IniPath(plugin.name.c_str()).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+// A write through the settings interface ends that setting's "Not saved" line.
+static void Test_InterfaceWriteEndsSaveError()
+{
+    const TextPlugin plugin("ConfigEditText_ifwrite");
+    SetUpBound(plugin);
+
+    const HANDLE held = HoldIni(plugin);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    PressEnter(plugin, "Plain", "typed");
+    CHECK_STR(SaveError(plugin, "Plain"), kWriteFailed);
+    CloseHandle(held);
+    g_callsA.clear();
+
+    CHECK(InterfaceSet(plugin, "Plain", "new") == 0);
+    CHECK_STR(SaveError(plugin, "Plain"), "");
+    CHECK_STR(TableValue(plugin, "Plain"), "new");
+    CHECK(g_callsA.size() == 1);
+    CHECK_STR(LastNotice(), "Text.Plain=new");
+
+    TearDownBound(plugin);
+}
+
+// One the interface refuses or fails to write is answered by its return code
+// alone: no line, and the tab stays on what the file holds. A line already
+// there stays.
+static void Test_InterfaceFailureLeavesTheTab()
+{
+    if (!Needs1252())
+        return;
+
+    const TextPlugin plugin("ConfigEditText_iffail");
+    SetUpBound(plugin);
+    const std::string bytes = plugin.Bytes();
+    const std::wstring path = IniPath(plugin.name.c_str());
+
+    const auto failBoth = [&](const char* line)
+    {
+        g_callsA.clear();
+        CHECK(InterfaceSet(plugin, "Plain", "\xe4\xb8\xad") == PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+        CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+        CHECK(InterfaceSet(plugin, "Plain", "new") == PLUGIN_CONFIG_ADMIN_WRITE_FAILED);
+        SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+        CHECK_STR(SaveError(plugin, "Plain"), line);
+        CHECK_STR(TableValue(plugin, "Plain"), "old");
+        CHECK(plugin.Bytes() == bytes);
+        CHECK(g_callsA.empty());
+    };
+
+    failBoth("");
+
+    CHECK(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY));
+    PressEnter(plugin, "Plain", "typed");
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    failBoth(kWriteFailed);
+
+    TearDownBound(plugin);
+}
+
 // ---------------------------------------------------------------------------
 
 int main()
@@ -2041,6 +2131,8 @@ int main()
     RunTest("UnloadPathsPurgeCallbacks",    Test_UnloadPathsPurgeCallbacks);
     RunTest("ChoicesFromDescription",       Test_ChoicesFromDescription);
     RunTest("SameValueComparesNumbers",     Test_SameValueComparesNumbers);
+    RunTest("InterfaceWriteEndsSaveError",  Test_InterfaceWriteEndsSaveError);
+    RunTest("InterfaceFailureLeavesTheTab", Test_InterfaceFailureLeavesTheTab);
 
     DeleteFileW(IniPath(kPluginA).c_str());
     ModLoaderLogger::ShutdownConfigManager();
