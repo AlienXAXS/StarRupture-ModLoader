@@ -2459,7 +2459,7 @@ int main()
 	checkIndex(Real::VersionMap::kFields, Real::VersionMap::kFieldRows, "field");
 	Check(wrong == 0, "every real map row has its registry row's kind and fp");
 
-	// Best Builder's heat-gate site: the rows for the builds with an exe on disk carry the fingerprint of the
+	// The heat-gate site: the rows for the builds with an exe on disk carry the fingerprint of the
 	// plugin's own PluginMap::Site request (kind IN_FUNCTION, resultOffset 43, no follow), and the key resolves to
 	// each row on its build.
 	{

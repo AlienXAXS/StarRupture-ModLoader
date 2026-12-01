@@ -1388,20 +1388,20 @@ namespace
         std::printf("declared features text\n");
 
         const std::vector<PluginRow> plugins = {
-            { "Waila", "1.2.0" }, { "Best Builder", "0.9.1" }, { "bettercheats", "1.12.0" }, { "Idle", "1.0.0" } };
+            { "Waila", "1.2.0" }, { "Basic Sample", "0.9.1" }, { "bettercheats", "1.12.0" }, { "Idle", "1.0.0" } };
         const std::vector<FeatureRow> features = {
             { "Waila", "tooltip", "Tooltip", true },
             { "BetterCheats", "Zoom", "Zoom", false },
             { "bettercheats", "alpha", "Alpha", true },
-            { "Best Builder", "snap", "Snap to grid", true },
+            { "Basic Sample", "snap", "Snap to grid", true },
             { "Ghost", "x", "A plugin that is not running", true } };
 
         // Rows and order: header, then plugins by name, features by id, both without regard to case.
         const std::string text = Build(130045, "v1.26.1", plugins, features);
         const std::string want =
             "format\t1\nkind\tdeclared-features\ngame_cl\t130045\nloader\tv1.26.1\n"
-            "plugin\tBest Builder\t0.9.1\n"
-            "feature\tBest Builder\tsnap\ton\tSnap to grid\n"
+            "plugin\tBasic Sample\t0.9.1\n"
+            "feature\tBasic Sample\tsnap\ton\tSnap to grid\n"
             "plugin\tbettercheats\t1.12.0\n"
             "feature\tbettercheats\talpha\ton\tAlpha\n"
             "feature\tbettercheats\tZoom\toff\tZoom\n"
@@ -1410,8 +1410,8 @@ namespace
             "feature\tWaila\ttooltip\ton\tTooltip\n";
         Check(text == want, "header, plugins and features come out sorted without regard to case, on and off kept");
         Check(text.find("Ghost") == std::string::npos, "a feature of a plugin that is not running is left out");
-        Check(text.find("plugin\tBest Builder\t0.9.1\n") != std::string::npos, "a plugin name with a space stays whole");
-        Check(text.find("feature\tBest Builder\tsnap\t") != std::string::npos, "and so does its feature row");
+        Check(text.find("plugin\tBasic Sample\t0.9.1\n") != std::string::npos, "a plugin name with a space stays whole");
+        Check(text.find("feature\tBasic Sample\tsnap\t") != std::string::npos, "and so does its feature row");
 
         // The order does not depend on the input order.
         const std::vector<PluginRow> rp(plugins.rbegin(), plugins.rend());
@@ -1541,9 +1541,9 @@ namespace
         std::printf("plugin catalog text\n");
 
         const std::string head = "format\t1\nseq\t42\nkind\tplugin-catalog\n";
-        const std::string good = head + "plugin\tCodex\t1.2.0\nplugin\tBest Builder\t0.9.1-rc.1+b5\n"
+        const std::string good = head + "plugin\tCodex\t1.2.0\nplugin\tBasic Sample\t0.9.1-rc.1+b5\n"
                                         "feature\tCodex\tpins\t-\tPinned recipes\n"
-                                        "feature\tBest Builder\tgrid\t*\tSnap to grid\n"
+                                        "feature\tBasic Sample\tgrid\t*\tSnap to grid\n"
                                         "feature\tCodex\tmap_view\t127004,128786\tMap view\n";
         auto Ok = [](const std::string& body) { Catalog c; std::string e; return Parse(body, c, e); };
         auto OneFeature = [&](const std::string& tail) { return head + "plugin\tCodex\t1\n" + tail; };
@@ -1553,14 +1553,14 @@ namespace
         std::string err;
         Check(Parse(good, c, err) && err.empty(), "a good file parses");
         Check(c.seq == 42 && c.plugins.size() == 2 && c.features.size() == 3, "seq, plugins and features are read");
-        Check(c.plugins[1].name == "Best Builder" && c.plugins[1].version == "0.9.1-rc.1+b5", "name and version are kept");
+        Check(c.plugins[1].name == "Basic Sample" && c.plugins[1].version == "0.9.1-rc.1+b5", "name and version are kept");
         Check(c.features[2].off == "127004,128786" && c.features[0].title == "Pinned recipes", "off and title are kept");
         Check(ToAccessorText(c) == good, "round trip is byte-stable for a canonical file");
         Check(!Parse("", c, err) && c.plugins.empty() && c.seq == 0 && !err.empty(), "a refused file leaves out empty and sets error");
 
         // Names.
         auto Name = [&](const std::string& n) { return Ok(OneRow("plugin\t" + n + "\t1")); };
-        Check(Name("Best Builder") && Name("A_b-9") && Name("a b c"), "names: letters, digits, _ and -, single inner spaces");
+        Check(Name("Basic Sample") && Name("A_b-9") && Name("a b c"), "names: letters, digits, _ and -, single inner spaces");
         Check(!Name("Best  Builder") && !Name(" Best") && !Name("Best ") && !Name("") && !Name("Best.Builder") && !Name("Bést"),
             "names: double, leading, trailing space, empty and other characters refused");
         Check(Name(std::string(64, 'a')) && !Name(std::string(65, 'a')), "names: 64 bytes ok, 65 refused");
@@ -1673,7 +1673,7 @@ static void TestAddressedSend()
     std::printf("addressed send arguments\n");
 
     Check(IsAddressableName("ServerUtility"), "a plugin name is addressable");
-    Check(IsAddressableName("Best Builder"), "a space is allowed");
+    Check(IsAddressableName("Basic Sample"), "a space is allowed");
     Check(IsAddressableName("a$b"), "'$' is only reserved as the first character");
     Check(!IsAddressableName(nullptr) && !IsAddressableName(""), "null and empty names are refused");
     Check(!IsAddressableName("$ML"), "the loader's own name is refused");

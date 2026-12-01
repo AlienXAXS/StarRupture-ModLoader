@@ -188,7 +188,7 @@ inline constexpr std::array<FunctionRow, 980> kFunctionRows = {{
 	{ 128786, 0xCF8579A6, 0x0F47D000, 1, 0x00000000, false, "40 53 48 83 EC 20 48 8B 89 ?? ?? ?? ?? 48 8B DA 48 85 C9 74 ?? E8 ?? ?? ?? ?? 48 8B C3 48 83 C4 20 5B C3 48 8D 15", 0, -1, -1, 0x04FA26C0, nullptr },
 	{ 129402, 0x6499F129, 0x0F482000, 1, 0x00000000, false, "40 53 48 83 EC 20 48 8B 89 ?? ?? ?? ?? 48 8B DA 48 85 C9 74 ?? E8 ?? ?? ?? ?? 48 8B C3 48 83 C4 20 5B C3 48 8D 15", 0, -1, -1, 0x04FA2460, nullptr },
 	{ 130045, 0xCCBFE20D, 0x0F47F000, 1, 0x00000000, false, "40 53 48 83 EC 20 48 8B 89 ?? ?? ?? ?? 48 8B DA 48 85 C9 74 ?? E8 ?? ?? ?? ?? 48 8B C3 48 83 C4 20 5B C3 48 8D 15", 0, -1, -1, 0x04FA1F20, nullptr },
-	// Best Builder/ACrPlayerControllerBase::FindDeconstructibleTarget.HeatGate
+	// ACrPlayerControllerBase::FindDeconstructibleTarget.HeatGate
 	{ 127004, 0xE8972298, 0x0F35C000, 2, 0xB9399904, false, "0F 2F 30 0F 82 ?? ?? ?? ?? 48 8B 9D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C0 48 8B D3 48 8B CE E8 ?? ?? ?? ?? 48 85 C0 74 05 0F 2F 30 72 ?? 48 8B 07 48 8B CF FF 90 00 08 00 00", 43, -1, -1, 0x075F3100, nullptr },
 	{ 128786, 0xCF8579A6, 0x0F47D000, 2, 0xB9399904, false, "0F 2F 30 0F 82 ?? ?? ?? ?? 48 8B 9D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C0 48 8B D3 48 8B CE E8 ?? ?? ?? ?? 48 85 C0 74 05 0F 2F 30 72 ?? 48 8B 07 48 8B CF FF 90 00 08 00 00", 43, -1, -1, 0x076461A0, nullptr },
 	{ 129402, 0x6499F129, 0x0F482000, 2, 0xB9399904, false, "0F 2F 30 0F 82 ?? ?? ?? ?? 48 8B 9D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B C0 48 8B D3 48 8B CE E8 ?? ?? ?? ?? 48 85 C0 74 05 0F 2F 30 72 ?? 48 8B 07 48 8B CF FF 90 00 08 00 00", 43, -1, -1, 0x07646F10, nullptr },
