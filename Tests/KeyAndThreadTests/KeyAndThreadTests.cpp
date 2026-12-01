@@ -1608,6 +1608,38 @@ static void ClearsThenUnregisters()
 
 // A plugin that moves its own binding when told of the change, which happens
 // before the config page's commit reaches the registry. One press, one call.
+// A plugin with its own key picker binds the new key and, having registered
+// blank, has no old name to unregister.
+static void OwnBindAfterBlankClaimReplacesIt()
+{
+    ResetLantern();
+    Register("", OnFlash);
+    Rebind(kFlash, "", "F7", {});
+    CHECK_HEARD(VK_F7, 0, 1);
+    Register("F6", OnFlash);
+    CHECK_HEARD(VK_F7, 0, 0);
+    CHECK_HEARD(VK_F6, 0, 1);
+    CHECK(NamedCount() == 1);
+
+    // The same key the page gave it: still one, now under a name it knows.
+    ResetLantern();
+    Register("", OnFlash);
+    Rebind(kFlash, "", "F7", {});
+    Register("F7", OnFlash);
+    CHECK_HEARD(VK_F7, 0, 1);
+    CHECK(NamedCount() == 1);
+    Unregister("F7", OnFlash);
+    CHECK(NamedCount() == 0);
+
+    // Another callback's claimed key stays.
+    ResetLantern();
+    Register("", OnOpen);
+    Rebind(kOpen, "", "F8", {});
+    Register("F6", OnFlash);
+    CHECK_HEARD(VK_F8, 1, 0);
+    CHECK_HEARD(VK_F6, 0, 1);
+}
+
 static void SelfHandlingPluginFiresOnce()
 {
     // Unregisters the old name and registers the new one, blank included.
@@ -1777,6 +1809,7 @@ int main()
     RunTest("Rebind: waiting entries never fire", WaitingEntriesNeverFire);
     RunTest("Rebind: unregister takes a waiting entry", ClearsThenUnregisters);
     RunTest("Rebind: a plugin that rebinds itself fires once", SelfHandlingPluginFiresOnce);
+    RunTest("Rebind: a plugin's own bind replaces a claimed one", OwnBindAfterBlankClaimReplacesIt);
     RunTest("Rebind: two settings on one key are not guessed apart", SharedKeyIsNotGuessed);
     RunTest("Rebind: a set key still moves at once", NonBlankRebindMovesAtOnce);
     RunTest("Rebind: a key cleared during its dispatch does not fire", ClearedDuringDispatch);

@@ -603,6 +603,15 @@ namespace Hooks::Input
 			if (IsWaiting(e) && !e.waitingFor[0] && e.event == event && e.callback == callback)
 				e.unclaimable = true;
 		}
+		// And a key the config page has already given that blank registration
+		// goes: the plugin never saw it bound, so may not unregister it first.
+		s_namedCombos.erase(std::remove_if(s_namedCombos.begin(), s_namedCombos.end(),
+		                                   [&](const NamedComboEntry& e)
+		                                   {
+			                                   return !IsWaiting(e) && !e.originalComboStr[0] &&
+			                                          e.event == event && e.callback == callback;
+		                                   }),
+		                    s_namedCombos.end());
 
 		for (auto& e : s_namedCombos)
 		{
