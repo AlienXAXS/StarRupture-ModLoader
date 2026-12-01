@@ -40,10 +40,13 @@ namespace ModLoaderLogger
 	                               const char* defaultValue, std::string& out);
 
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
-	// The schema is the plugin's own memory. On any thread but the one that
-	// unloads plugins, take a PluginCallGate::Scope before this call and keep it
-	// until the last read of the schema; a plugin's own calls are covered while
-	// they run.
+	// The schema is the plugin's own memory, and the lookup does not keep its DLL
+	// loaded: the caller does, from before this call until its last read of the
+	// schema. The Config tab does it with the PluginCallGate::Scope that
+	// ModLoaderWindow::Render holds. LoadBlockingStateForPlugin does it by
+	// running, on whichever thread is loading the plugin, under the plugin
+	// manager's lock, which another thread needs to start unloading it. Any other
+	// caller takes a scope of its own.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);
 
 	// Drops the cached schema pointer for a plugin. MUST be called before that

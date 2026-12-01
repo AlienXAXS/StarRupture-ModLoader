@@ -33,9 +33,11 @@ namespace ModLoaderLogger
 	static std::unordered_map<std::wstring, PluginFileCache> g_fileCache;
 	static constexpr ULONGLONG kMtimeCheckIntervalMs = 500;
 
-	// Must always be accessed with g_configLock held. A caller that also holds
-	// the plugin manager's lock takes it first: nothing that holds g_configLock
-	// calls into the plugin manager.
+	// g_schemaLock guards g_schemas and nothing else. It is held only while the
+	// table is touched, never across file I/O or a call out, so a lookup does not
+	// wait for an INI read or write. g_configLock is not taken while it is held.
+	// A caller that also holds the plugin manager's lock takes that one first.
+	static CRITICAL_SECTION g_schemaLock;
 	static std::unordered_map<std::string, const ConfigSchema*> g_schemas;
 
 	static FILETIME GetFileMtime(const wchar_t* path)
@@ -700,9 +702,9 @@ namespace ModLoaderLogger
 			return false;
 		}
 
-		EnterCriticalSection(&g_configLock);
+		EnterCriticalSection(&g_schemaLock);
 		g_schemas[self->name] = schema;
-		LeaveCriticalSection(&g_configLock);
+		LeaveCriticalSection(&g_schemaLock);
 
 		wchar_t configPath[MAX_PATH];
 		if (!GetPluginConfigPath(self, configPath, MAX_PATH))
@@ -846,6 +848,7 @@ namespace ModLoaderLogger
 	void InitializeConfigManager()
 	{
 		InitializeCriticalSection(&g_configLock);
+		InitializeCriticalSection(&g_schemaLock);
 
 		// Get the directory of the current executable
 		wchar_t exePath[MAX_PATH] = {};
@@ -881,6 +884,7 @@ namespace ModLoaderLogger
 	void ShutdownConfigManager()
 	{
 		g_configInitialized = false;
+		DeleteCriticalSection(&g_schemaLock);
 		DeleteCriticalSection(&g_configLock);
 	}
 
@@ -898,10 +902,10 @@ namespace ModLoaderLogger
 	{
 		if (!g_configInitialized || !pluginName) return nullptr;
 
-		EnterCriticalSection(&g_configLock);
+		EnterCriticalSection(&g_schemaLock);
 		auto it = g_schemas.find(pluginName);
 		const ConfigSchema* schema = (it != g_schemas.end()) ? it->second : nullptr;
-		LeaveCriticalSection(&g_configLock);
+		LeaveCriticalSection(&g_schemaLock);
 		return schema;
 	}
 
@@ -914,9 +918,9 @@ namespace ModLoaderLogger
 		ConfigEdit::ForgetSaveErrors(pluginName);
 #endif
 
-		EnterCriticalSection(&g_configLock);
+		EnterCriticalSection(&g_schemaLock);
 		const bool dropped = g_schemas.erase(pluginName) != 0;
-		LeaveCriticalSection(&g_configLock);
+		LeaveCriticalSection(&g_schemaLock);
 		if (!dropped)
 			return;
 
