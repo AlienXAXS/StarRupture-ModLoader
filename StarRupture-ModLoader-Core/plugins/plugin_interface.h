@@ -4604,7 +4604,7 @@ static_assert(sizeof(IPluginRegistry)                        == 3 * sizeof(void*
 //
 //     format<TAB>1
 //     kind<TAB>config-settings
-//     plugin<TAB><name><TAB><version>                         one per running plugin
+//     plugin<TAB><name><TAB><version>                         one per running plugin with a schema
 //     setting<TAB><plugin><TAB><section><TAB><key><TAB><type><TAB><flags><TAB>
 //         <min><TAB><max><TAB><default><TAB><value><TAB><choices><TAB><description>
 //
