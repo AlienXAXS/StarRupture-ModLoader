@@ -69,6 +69,13 @@ namespace ModLoaderLogger
 	// text as its buffer holds.
 	float ReadFloatFromText(const std::string& text);
 
+	// The plugin manager lists each plugin from when its DLL is loaded until that
+	// DLL is no longer its own, so that the two calls below can tell plugins of
+	// one name apart. self is the loader's own for the plugin. PluginDllGone
+	// comes after the plugin's last ForgetPluginSchema.
+	void PluginDllLoaded(const IPluginSelf* self, HMODULE module);
+	void PluginDllGone(const IPluginSelf* self);
+
 	// Returns the ConfigSchema registered by the plugin, or nullptr if none.
 	// The schema is the plugin's own memory, and the lookup does not keep its DLL
 	// loaded: the caller does, from before this call until its last read of the
@@ -80,8 +87,11 @@ namespace ModLoaderLogger
 	// scope may read it.
 	const ConfigSchema* GetPluginSchema(const char* pluginName);
 
-	// The schema registered by this plugin, never one of another plugin with the
-	// same name. self is the loader's own for the plugin, module its DLL.
+	// The schema registered by this plugin. self is the loader's own for the
+	// plugin, module its DLL. While no other listed plugin reports the name, this
+	// is the newest schema registered under it. While one does, it is only a
+	// schema shown to be this plugin's: registered with the loader's name for it,
+	// or lying in its DLL and not registered with the loader's name for another.
 	//
 	// The caller keeps the DLL loaded as above. LoadBlockingStateForPlugin does it
 	// by running, on whichever thread is loading the plugin, under the plugin
@@ -93,7 +103,9 @@ namespace ModLoaderLogger
 	const ConfigSchema* GetPluginSchema(const IPluginSelf* self, HMODULE module);
 
 	// Drops the cached schema pointers for a plugin, and any that lie in its DLL.
-	// MUST be called before that DLL is unloaded. self and module as above.
+	// MUST be called before that DLL is unloaded. self and module as above. Every
+	// other entry under the name goes too, unless its name address or its DLL is
+	// that of another listed plugin of the name.
 	//
 	// A registered ConfigSchema lives in the plugin's own module: the entry array
 	// and every section, key and description string in it are static data inside

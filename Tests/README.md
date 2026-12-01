@@ -167,12 +167,16 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   no scope, the free goes through at once and the read faults, which the test catches. This checks
   the gate and the lookup only. No test draws the mod loader window, so these cases still pass if
   its draw takes no scope, and they do not race lookups against changes to the schema table.
-- Two plugins with one name each get their own schema from a lookup for that plugin, a third with
-  the name and no schema gets none, and dropping one's schema leaves the other's. A copy of a
-  plugin's `IPluginSelf` finds the same schema. One registered under a made-up name is found for a
-  plugin only if it lies in that plugin's DLL, and goes when that DLL does. Every schema here is
-  in the test's own exe, and another module's handle stands for another DLL. The plugin
-  manager's side is in PluginManageTests.
+- Two listed plugins with one name each get their own schema from a lookup for that plugin, a third
+  with the name and no schema gets none, and dropping one's schema leaves the other's, including one
+  the other built in memory. A copy of a plugin's `IPluginSelf` finds the same schema. While the name
+  is shared, an entry that no name address or DLL ties to either plugin is given to neither and goes
+  with the first drop, and one tied by its DLL alone is that plugin's. A plugin whose name nobody
+  shares finds a schema built in memory and registered with its own copy of the name, and its drop
+  removes it. A schema registered under a made-up name is found by a plugin of that name that
+  shares it with nobody, and goes when the DLL it lies in does. The static schemas are in the test's
+  own exe, and other modules' handles stand for other DLLs. The plugin manager's side is in
+  PluginManageTests.
 
 Build it from the command line (it creates `ModLoader\Plugins\config` beside the exe, under
 `build\tests`, and removes its own INI files when it finishes):
@@ -895,13 +899,14 @@ and 18 game starts, each start a process of its own, so a restart is a real one.
   "Another mod is installing. Try again when it finishes." (the first install is held in its download while
   the second is asked for).
 - With two loaded plugins that report one name, the settings rows give each its own schema, and disabling one
-  leaves the other's. The config manager here is a stand-in that tells the two apart by the DLL the plugin manager
-  asks with. The lookup the Client build makes after a plugin starts, for its keybind blocking flags, goes to a
+  leaves the other's. Both are listed as loaded while both run, and only one after the other is disabled. The
+  config manager here is a stand-in that tells the two apart by the DLL the plugin manager asks with. The lookup the Client build makes after a plugin starts, for its keybind blocking flags, goes to a
   stand-in that does nothing; ConfigEditTests checks that call by reading `plugin_manager.cpp`.
 - A plugin the hook scan refuses on a reload has its `OnConfigChanged` callbacks dropped once, while its DLL is
   still loaded, and then the DLL is freed without the plugin starting. Nothing is dropped by plugin name alone
   there: the refused plugin never had the hooks such entries come through, so any under its name are another
-  plugin's. The hook report is a stand-in that refuses when told to.
+  plugin's. Neither an unloaded nor a refused plugin stays listed as loaded. The hook report is a stand-in that
+  refuses when told to.
 - While a plugin call has not returned, UNLOAD, RELOAD and Disable change nothing and ask for a retry (the
   unload notes never name RELOAD), a plugin disabled that way is refused a RELOAD with its reason in the plugin
   list, a plugin that cannot unload gets that reason instead, and UNLOAD works once
@@ -916,7 +921,7 @@ build\tests\plugin_manage_tests.exe
 ```
 
 It prints one line per failed check and a total, and exits 0 when every check passes. The last run was
-`747 checks, 0 failed`.
+`751 checks, 0 failed`.
 
 ## ImageShrinkTests
 

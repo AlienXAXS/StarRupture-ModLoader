@@ -757,10 +757,12 @@ namespace
 		DeclareSchema("A", &firstSchema, first);
 		DeclareSchema("A", &secondSchema, second);
 
+		Expect(ListedAs("A") == 2, "same name: both are listed as loaded, got " + std::to_string(ListedAs("A")));
 		const std::string both = KeysOfA(source->Running());
 		Expect(both == "First Second ", "same name: each plugin is listed with its own schema, got " + both);
 
 		Ask(ManageOp::Disable, "A.dll", ManageResult::Done, "same name");
+		Expect(ListedAs("A") == 1, "same name: an unloaded plugin is no longer listed, got " + std::to_string(ListedAs("A")));
 		const std::string left = KeysOfA(source->Running());
 		Expect(left == "Second ", "same name: unloading one leaves the other's schema, got " + left);
 	}
@@ -771,11 +773,13 @@ namespace
 		TakeNameDrops();
 		Expect(UnloadPlugin(IndexOf("B"), &why) && Count("detach B") == 1, "refused scan: B unloads: " + why);
 		Expect(!TakeNameDrops().empty(), "refused scan: an unload drops what is kept by name");
+		Expect(ListedAs("B") == 0, "refused scan: an unloaded plugin is not listed");
 		TakeCallbackDrops();
 		RefuseHookScans();
 		ReloadPlugin(IndexOf("B"), &why);
 		Expect(Count("attach B") == 2 && Count("init B") == 1, "refused scan: B is loaded again but not started");
 		Expect(Count("detach B") == 2, "refused scan: and its DLL is freed");
+		Expect(ListedAs("B") == 0, "refused scan: a refused plugin is not left listed");
 		const std::vector<std::string> drops = TakeCallbackDrops();
 		Expect(drops == std::vector<std::string>{ "B" },
 			"refused scan: its config callbacks are dropped once, before the free, got " + std::to_string(drops.size()));

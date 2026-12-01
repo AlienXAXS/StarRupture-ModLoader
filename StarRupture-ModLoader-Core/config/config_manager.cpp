@@ -38,15 +38,15 @@ namespace ModLoaderLogger
 	static std::unordered_map<std::wstring, PluginFileCache> g_fileCache;
 	static constexpr ULONGLONG kMtimeCheckIntervalMs = 500;
 
-	// g_schemaLock guards g_schemas and nothing else. It is held only while the
-	// table is touched, never across file I/O or a call out, so a lookup does not
+	// g_schemaLock guards g_schemas and g_listed and nothing else. It is held only
+	// while those are touched, never across file I/O or a call out, so a lookup does not
 	// wait for an INI read or write. g_configLock is not taken while it is held.
 	// A caller that also holds the plugin manager's lock takes that one first.
 	static CRITICAL_SECTION g_schemaLock;
 	//
 	// Two loaded plugins can report the same name, so an entry also records whose
 	// it is. One's registration never replaces the other's, and dropping one's
-	// leaves the other's unless that schema is in no DLL.
+	// leaves what the name address or the DLL shows to be the other's.
 	struct SchemaEntry
 	{
 		std::string name;
@@ -58,6 +58,37 @@ namespace ModLoaderLogger
 		const ConfigSchema* schema;
 	};
 	static std::vector<SchemaEntry> g_schemas; // oldest registration first
+
+	// A plugin whose DLL is loaded, as the plugin manager lists it.
+	struct ListedPlugin
+	{
+		std::string name;
+		const char* nameAddress; // the loader's own self->name, as above
+		HMODULE module;
+	};
+	static std::vector<ListedPlugin> g_listed;
+
+	// The three below are called with g_schemaLock held.
+	static bool IsOtherOfName(const ListedPlugin& other, const IPluginSelf* self)
+	{
+		return other.nameAddress != self->name && other.name == self->name;
+	}
+
+	static bool NameIsShared(const IPluginSelf* self)
+	{
+		return std::ranges::any_of(g_listed,
+			[self](const ListedPlugin& other) { return IsOtherOfName(other, self); });
+	}
+
+	// Whether the entry is shown to belong to another plugin of self's name.
+	static bool IsTiedToOtherOfName(const SchemaEntry& entry, const IPluginSelf* self)
+	{
+		return std::ranges::any_of(g_listed, [&entry, self](const ListedPlugin& other)
+		{
+			return IsOtherOfName(other, self)
+				&& (entry.nameAddress == other.nameAddress || (entry.module && entry.module == other.module));
+		});
+	}
 
 	static HMODULE ModuleHolding(const void* address)
 	{
@@ -1005,6 +1036,7 @@ namespace ModLoaderLogger
 	void ShutdownConfigManager()
 	{
 		g_configInitialized = false;
+		g_listed.clear();
 		DeleteCriticalSection(&g_schemaLock);
 		DeleteCriticalSection(&g_configLock);
 	}
@@ -1017,6 +1049,28 @@ namespace ModLoaderLogger
 	IPluginConfig* GetPluginConfig()
 	{
 		return &g_pluginConfig;
+	}
+
+	void PluginDllLoaded(const IPluginSelf* self, HMODULE module)
+	{
+		if (!g_configInitialized || !self || !self->name) return;
+
+		ListedPlugin added{ self->name, self->name, module };
+		EnterCriticalSection(&g_schemaLock);
+		std::erase_if(g_listed,
+			[&added](const ListedPlugin& old) { return old.nameAddress == added.nameAddress; });
+		g_listed.push_back(std::move(added));
+		LeaveCriticalSection(&g_schemaLock);
+	}
+
+	void PluginDllGone(const IPluginSelf* self)
+	{
+		if (!g_configInitialized || !self || !self->name) return;
+
+		EnterCriticalSection(&g_schemaLock);
+		std::erase_if(g_listed,
+			[self](const ListedPlugin& listed) { return listed.nameAddress == self->name; });
+		LeaveCriticalSection(&g_schemaLock);
 	}
 
 	const ConfigSchema* GetPluginSchema(const char* pluginName)
@@ -1038,20 +1092,30 @@ namespace ModLoaderLogger
 	{
 		if (!g_configInitialized || !self || !self->name) return nullptr;
 
+		const ConfigSchema* newest = nullptr;
 		const ConfigSchema* byAddress = nullptr;
 		const ConfigSchema* byModule = nullptr;
 		EnterCriticalSection(&g_schemaLock);
+		const bool shared = NameIsShared(self);
 		for (auto it = g_schemas.rbegin(); it != g_schemas.rend() && !byAddress; ++it)
 		{
 			if (it->name != self->name)
 				continue;
+			if (!newest)
+				newest = it->schema;
 			if (it->nameAddress == self->name)
 				byAddress = it->schema;
-			// Registered with a name of the plugin's own making.
-			else if (!byModule && module && it->module == module)
+			// Registered with a name of the plugin's own making, and not with
+			// the loader's name for another plugin.
+			else if (!byModule && module && it->module == module
+				&& std::ranges::none_of(g_listed,
+					[&entry = *it](const ListedPlugin& other) { return other.nameAddress == entry.nameAddress; }))
 				byModule = it->schema;
 		}
 		LeaveCriticalSection(&g_schemaLock);
+		// With the name to itself, whatever was registered under it is this plugin's.
+		if (!shared)
+			return newest;
 		return byAddress ? byAddress : byModule;
 	}
 
@@ -1066,12 +1130,13 @@ namespace ModLoaderLogger
 #endif
 
 		EnterCriticalSection(&g_schemaLock);
-		// By module too, whatever name it was registered under. A schema in no
-		// DLL goes with the name, as nothing else says whose it is.
-		const bool dropped = std::erase_if(g_schemas, [pluginName, module](const SchemaEntry& entry)
+		// By module too, whatever name it was registered under. Anything else under
+		// the name goes unless it is shown to be another plugin's, as nothing else
+		// says whose memory it is in.
+		const bool dropped = std::erase_if(g_schemas, [self, module](const SchemaEntry& entry)
 		{
-			return entry.nameAddress == pluginName || (module && entry.module == module)
-				|| (!entry.module && entry.name == pluginName);
+			return entry.nameAddress == self->name || (module && entry.module == module)
+				|| (entry.name == self->name && !IsTiedToOtherOfName(entry, self));
 		}) != 0;
 		LeaveCriticalSection(&g_schemaLock);
 		if (!dropped)

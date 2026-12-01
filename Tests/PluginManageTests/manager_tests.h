@@ -23,6 +23,9 @@ void DeclareSchema(const char* plugin, const ConfigSchema* schema, HMODULE modul
 // Makes the stand-in hook report refuse every scan from here on.
 void RefuseHookScans();
 
+// How many plugins of that name the manager lists as having a DLL loaded.
+int ListedAs(const std::string& name);
+
 // The plugins whose OnConfigChanged callbacks the manager dropped while a DLL
 // of that name was still mapped, one entry per drop. Clears the list.
 std::vector<std::string> TakeCallbackDrops();

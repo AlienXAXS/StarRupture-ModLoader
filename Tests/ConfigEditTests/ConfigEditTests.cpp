@@ -19,6 +19,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -2289,13 +2290,20 @@ static void Test_InterfaceFailureLeavesTheTab()
 // dropping one leaves the other's.
 static void Test_SameNamePluginsKeepTheirOwnSchemas()
 {
-    // Every schema here is in this exe, so it stands for a plugin's own DLL.
+    // Every static schema here is in this exe. The listed DLLs only have to be
+    // real ones that hold no schema.
     const HMODULE own = GetModuleHandleW(nullptr);
     const HMODULE another = GetModuleHandleW(L"kernel32.dll");
+    const HMODULE firstDll = GetModuleHandleW(L"ntdll.dll");
+    const HMODULE secondDll = GetModuleHandleW(L"kernelbase.dll");
+    CHECK(another && firstDll && secondDll);
     const char* const name = "ConfigEditText_twin";
     const TextPlugin first(name);
     const TextPlugin second(name);
     const TextPlugin silent(name);
+    ModLoaderLogger::PluginDllLoaded(&first.self, firstDll);
+    ModLoaderLogger::PluginDllLoaded(&second.self, secondDll);
+    ModLoaderLogger::PluginDllLoaded(&silent.self, another);
     CHECK(first.self.config->InitializeFromSchema(&first.self, &kTextSchema));
     CHECK(second.self.config->InitializeFromSchema(&second.self, &kLanternSchema));
 
@@ -2314,6 +2322,53 @@ static void Test_SameNamePluginsKeepTheirOwnSchemas()
     ModLoaderLogger::ForgetPluginSchema(&first.self, nullptr);
     CHECK(ModLoaderLogger::GetPluginSchema(name) == nullptr);
 
+    // A schema the second built in memory is in no DLL. It is still the
+    // second's when the first goes.
+    const std::unique_ptr<ConfigSchema> built = std::make_unique<ConfigSchema>(kTextSchema);
+    CHECK(second.self.config->InitializeFromSchema(&second.self, built.get()));
+    ModLoaderLogger::ForgetPluginSchema(&first.self, firstDll);
+    CHECK(ModLoaderLogger::GetPluginSchema(&second.self, secondDll) == built.get());
+    CHECK(ModLoaderLogger::GetPluginSchema(&first.self, firstDll) == nullptr);
+    ModLoaderLogger::ForgetPluginSchema(&second.self, secondDll);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == nullptr);
+
+    // With the name shared, an entry that nothing ties to either plugin is
+    // neither one's to read, and goes with whichever goes first.
+    std::string strayName = name;
+    IPluginSelf stray = second.self;
+    stray.name = strayName.c_str();
+    CHECK(stray.config->InitializeFromSchema(&stray, built.get()));
+    CHECK(ModLoaderLogger::GetPluginSchema(&first.self, firstDll) == nullptr);
+    CHECK(ModLoaderLogger::GetPluginSchema(&second.self, secondDll) == nullptr);
+    ModLoaderLogger::ForgetPluginSchema(&first.self, firstDll);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == nullptr);
+
+    // One tied to a plugin by its DLL alone is that plugin's.
+    ModLoaderLogger::PluginDllLoaded(&second.self, own);
+    CHECK(stray.config->InitializeFromSchema(&stray, &kLanternSchema));
+    CHECK(ModLoaderLogger::GetPluginSchema(&second.self, own) == &kLanternSchema);
+    CHECK(ModLoaderLogger::GetPluginSchema(&first.self, firstDll) == nullptr);
+    ModLoaderLogger::ForgetPluginSchema(&first.self, firstDll);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == &kLanternSchema);
+    ModLoaderLogger::ForgetPluginSchema(&second.self, own);
+    CHECK(ModLoaderLogger::GetPluginSchema(name) == nullptr);
+    ModLoaderLogger::PluginDllGone(&first.self);
+    ModLoaderLogger::PluginDllGone(&second.self);
+    ModLoaderLogger::PluginDllGone(&silent.self);
+
+    // A plugin whose name nobody shares registers with its own copy of the name
+    // and a schema built in memory.
+    const TextPlugin copier("ConfigEditText_copier");
+    ModLoaderLogger::PluginDllLoaded(&copier.self, another);
+    const std::string copiedName = copier.name;
+    IPluginSelf copied = copier.self;
+    copied.name = copiedName.c_str();
+    CHECK(copied.config->InitializeFromSchema(&copied, built.get()));
+    CHECK(ModLoaderLogger::GetPluginSchema(&copier.self, another) == built.get());
+    ModLoaderLogger::ForgetPluginSchema(&copier.self, another);
+    CHECK(ModLoaderLogger::GetPluginSchema(copier.name.c_str()) == nullptr);
+    ModLoaderLogger::PluginDllGone(&copier.self);
+
     // Registered under a name of the plugin's own making: found by its DLL, and
     // gone when that DLL goes, whatever the name says.
     const TextPlugin plugin("ConfigEditText_maker");
@@ -2321,7 +2376,8 @@ static void Test_SameNamePluginsKeepTheirOwnSchemas()
     CHECK(made.self.config->InitializeFromSchema(&made.self, &kTextSchema));
     const TextPlugin namesake("ConfigEditText_madeup");
     CHECK(ModLoaderLogger::GetPluginSchema(&namesake.self, own) == &kTextSchema);
-    CHECK(ModLoaderLogger::GetPluginSchema(&namesake.self, another) == nullptr);
+    // No other plugin with a DLL loaded has that name, so the name finds it.
+    CHECK(ModLoaderLogger::GetPluginSchema(&namesake.self, another) == &kTextSchema);
     ModLoaderLogger::ForgetPluginSchema(&plugin.self, own);
     CHECK(ModLoaderLogger::GetPluginSchema("ConfigEditText_madeup") == nullptr);
 }

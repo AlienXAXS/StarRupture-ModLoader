@@ -37,6 +37,7 @@
 #include "UI/toast.h"
 #include "UI/update_notice_window.h"
 #include "manager_tests.h"
+#include <map>
 
 #undef MoveFileExW
 
@@ -55,6 +56,7 @@ namespace
 		const ConfigSchema* schema;
 	};
 	std::vector<Declared> g_schemas;
+	std::map<const char*, std::string> g_listed; // by the address of self->name
 	bool g_refuseScans = false;
 	std::vector<std::string> g_callbackDrops;
 	std::vector<std::string> g_nameDrops;
@@ -80,6 +82,12 @@ namespace ConfigAdmin { void SetSource(Source* source) { g_settingsSource = sour
 void RefuseHookScans()
 {
 	g_refuseScans = true;
+}
+
+int ListedAs(const std::string& name)
+{
+	return static_cast<int>(std::ranges::count_if(g_listed,
+		[&name](const auto& listed) { return listed.second == name; }));
 }
 
 std::vector<std::string> TakeCallbackDrops()
@@ -147,6 +155,8 @@ namespace ModLoaderLogger
 	IPluginHookScanner* GetPluginHookScanner() { return nullptr; }
 	unsigned SdkGlobalsCallsOnThisThread() { return 0; }
 	void ForgetPluginCallbacks(HMODULE) {}
+	void PluginDllLoaded(const IPluginSelf* self, HMODULE) { g_listed[self->name] = self->name; }
+	void PluginDllGone(const IPluginSelf* self) { g_listed.erase(self->name); }
 	void ForgetPluginSchema(const IPluginSelf* self, HMODULE module)
 	{
 		std::erase_if(g_schemas, [self, module](const Declared& declared) { return IsFor(declared, self, module); });

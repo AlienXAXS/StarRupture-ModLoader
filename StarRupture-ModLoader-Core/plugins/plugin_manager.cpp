@@ -483,6 +483,8 @@ namespace PluginManager
 	{
 		rec.self.name = rec.cachedName.c_str();
 		rec.self.version = rec.cachedVersion.c_str();
+		if (rec.hModule)
+			ModLoaderLogger::PluginDllLoaded(&rec.self, rec.hModule);
 	}
 
 	// Why a DLL did not come up, so ScanForNewPlugins can say so. Most failures
@@ -1108,6 +1110,7 @@ namespace PluginManager
 	// what happened.
 	static void ForgetEntryPoints(LoadedPlugin& plugin)
 	{
+		ModLoaderLogger::PluginDllGone(&plugin.self);
 		plugin.hModule   = nullptr;
 		plugin.info      = nullptr;
 		plugin.getInfo   = nullptr;
@@ -1739,6 +1742,7 @@ namespace PluginManager
 		if (!freed)
 			return false;
 
+		ModLoaderLogger::PluginDllGone(&p.self);
 		p.hModule = nullptr;
 		p.info    = nullptr;
 		p.wire    = WireCompat::Decl{};
