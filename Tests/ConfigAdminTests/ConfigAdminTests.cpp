@@ -883,6 +883,27 @@ static void Test_SetUtf16Ini()
     CHECK(Set("Wide", "Sec", "Name", "\xE4\xB8\xAD", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
     CHECK(Set("Wide", "Sec", "Name", "\xE4\xB8\xAD") == 0);
     CHECK(Got("Wide", "Sec", "Name") == "\xE4\xB8\xAD");
+
+    // U+200D has 0x0D as its low byte: kept after "b", refused after U+0A00.
+    const char* const joined = "ab\xE2\x80\x8D" "cd";
+    const char* const broken = "\xE0\xA8\x80\xE2\x80\x8D";
+    CHECK(Set("Wide", "Sec", "Name", joined, PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+    CHECK(Set("Wide", "Sec", "Name", joined) == 0);
+    CHECK(Got("Wide", "Sec", "Name") == joined);
+    REFUSED("Wide", "Sec", "Name", broken, PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+
+    // Section and key names go by the same rule.
+    g_source.plugins = { { "Wide", "1.0", { S(joined, "Name", ConfigValueType::String, ""),
+        S("Sec", joined, ConfigValueType::String, ""), S(broken, "Name", ConfigValueType::String, ""),
+        S("Sec", broken, ConfigValueType::String, "") } } };
+    REFUSED("Wide", broken, "Name", "x", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    REFUSED("Wide", "Sec", broken, "x", PLUGIN_CONFIG_ADMIN_BAD_VALUE);
+    for (const auto& [section, key] : { std::pair<const char*, const char*>{ joined, "Name" }, { "Sec", joined } })
+    {
+        CHECK(Set("Wide", section, key, "x", PLUGIN_CONFIG_SET_CHECK_ONLY) == 0);
+        CHECK(Set("Wide", section, key, "x") == 0);
+        CHECK(Got("Wide", section, key) == "x");
+    }
 }
 
 static void Test_WriteFailed()
