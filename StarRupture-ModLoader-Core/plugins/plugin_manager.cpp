@@ -822,7 +822,7 @@ namespace PluginManager
 		rec.loadHooks      = loadHooks;
 		rec.setHostInfo    = setHostInfo;
 		rec.hadHooks       = false;
-		rec.isInitialized = false;  // deferred -- InitAllLoadedPlugins() calls PluginInit
+		rec.isInitialized  = false;  // deferred -- InitAllLoadedPlugins() calls PluginInit
 		rec.cachedName     = info->name    ? info->name    : "";
 		rec.cachedVersion  = info->version ? info->version : "";
 		rec.cachedAuthor   = info->author  ? info->author  : "";
