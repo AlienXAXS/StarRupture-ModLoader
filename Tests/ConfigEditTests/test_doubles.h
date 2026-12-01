@@ -15,15 +15,30 @@ namespace TestDoubles
         bool        blocking;
     };
 
+    // `others` is the plugin's other Keybind settings, as "id=value;" each.
     struct RebindCall
     {
         std::string plugin;
+        std::string settingId;
         std::string oldCombo;
         std::string newCombo;
+        std::string others;
+    };
+
+    struct ReloadQuery
+    {
+        std::string plugin;
+        std::string settingId;
+        bool        blank;
+        std::string others;
     };
 
     extern std::vector<BlockingCall> blockingCalls;
     extern std::vector<RebindCall>   rebindCalls;
+    extern std::vector<ReloadQuery>  reloadQueries;
+
+    // What the KeybindNeedsReload stand-in answers.
+    extern bool needsReloadAnswer;
 
     void ResetRecordedCalls();
 

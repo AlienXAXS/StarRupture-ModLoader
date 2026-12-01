@@ -275,6 +275,8 @@ static void Test_KeybindRebindOnCommit()
         CHECK_STR(TestDoubles::rebindCalls[0].plugin, kPluginA);
         CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "F5");
         CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "Ctrl+F6");
+        CHECK_STR(TestDoubles::rebindCalls[0].settingId, "Input|Boost");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "");       // the only keybind
     }
     CHECK(TestDoubles::blockingCalls.size() == 2);
     if (TestDoubles::blockingCalls.size() == 2)
@@ -552,6 +554,63 @@ static void Test_ReformatBlankValues()
             CHECK_STR(std::to_string(config->ReadFloat(&plugin.self, "Text", "Scale", 9.0f)), "1.500000");
             CHECK_STR(std::to_string(config->ReadBool(&plugin.self, "Text", "On", false)), "1");
         }
+    }
+}
+
+static const ConfigEntry kLanternEntries[] =
+{
+    { "Panel", "OpenKey",  ConfigValueType::Keybind, "F10", "", 0.0f, 0.0f },
+    { "Lamp",  "FlashKey", ConfigValueType::Keybind, "F9",  "", 0.0f, 0.0f },
+    { "Lamp",  "Label",    ConfigValueType::String,  "on",  "", 0.0f, 0.0f },
+};
+static const ConfigSchema kLanternSchema = { kLanternEntries, 3 };
+
+// The registry is told which setting changed and what the plugin's other
+// Keybind settings hold, on a clear, on the bind that follows and when the
+// config page asks about the label.
+static void Test_KeybindSettingsReachTheRegistry()
+{
+    const TextPlugin lantern("ConfigEditText_lantern");
+    lantern.self.config->InitializeFromSchema(&lantern.self, &kLanternSchema);
+    ConfigEdit::Load(lantern.name.c_str());
+    const char* const name = lantern.name.c_str();
+    TestDoubles::ResetRecordedCalls();
+
+    ConfigEdit::SetLive(name, "Panel", "OpenKey", "");
+    ConfigEdit::Commit(name, "Panel", "OpenKey");
+    CHECK(TestDoubles::rebindCalls.size() == 1);
+    if (TestDoubles::rebindCalls.size() == 1)
+    {
+        CHECK_STR(TestDoubles::rebindCalls[0].settingId, "Panel|OpenKey");
+        CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "F10");
+        CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "Lamp|FlashKey=F9;");
+    }
+
+    CHECK(!ConfigEdit::KeybindNeedsReload(name, "Panel", "OpenKey"));
+    TestDoubles::needsReloadAnswer = true;
+    CHECK(ConfigEdit::KeybindNeedsReload(name, "Lamp", "FlashKey"));
+    CHECK(TestDoubles::reloadQueries.size() == 2);
+    if (TestDoubles::reloadQueries.size() == 2)
+    {
+        CHECK_STR(TestDoubles::reloadQueries[0].plugin, name);
+        CHECK_STR(TestDoubles::reloadQueries[0].settingId, "Panel|OpenKey");
+        CHECK(TestDoubles::reloadQueries[0].blank);
+        CHECK_STR(TestDoubles::reloadQueries[0].others, "Lamp|FlashKey=F9;");
+        CHECK_STR(TestDoubles::reloadQueries[1].settingId, "Lamp|FlashKey");
+        CHECK(!TestDoubles::reloadQueries[1].blank);
+        CHECK_STR(TestDoubles::reloadQueries[1].others, "Panel|OpenKey=;");
+    }
+
+    TestDoubles::ResetRecordedCalls();
+    ConfigEdit::SetLive(name, "Panel", "OpenKey", "F8");
+    ConfigEdit::Commit(name, "Panel", "OpenKey");
+    CHECK(TestDoubles::rebindCalls.size() == 1);
+    if (TestDoubles::rebindCalls.size() == 1)
+    {
+        CHECK_STR(TestDoubles::rebindCalls[0].oldCombo, "");
+        CHECK_STR(TestDoubles::rebindCalls[0].newCombo, "F8");
+        CHECK_STR(TestDoubles::rebindCalls[0].others, "Lamp|FlashKey=F9;");
     }
 }
 
@@ -871,6 +930,7 @@ int main()
     RunTest("LiveCommitAndNoopWrite",       Test_LiveCommitAndNoopWrite);
     RunTest("HandlerMayCallBack",           Test_HandlerMayCallBack);
     RunTest("KeybindRebindOnCommit",        Test_KeybindRebindOnCommit);
+    RunTest("KeybindSettingsReachRegistry", Test_KeybindSettingsReachTheRegistry);
     RunTest("PluginWriteVisibleThroughGet", Test_PluginWriteVisibleThroughGet);
     RunTest("ReformatKeepsValues",          Test_ReformatKeepsValues);
     RunTest("ReformatBlankValues",          Test_ReformatBlankValues);

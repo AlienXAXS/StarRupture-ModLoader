@@ -26,4 +26,8 @@ namespace TestDoubles
     extern std::atomic<bool> gameTextFocused;
     extern std::atomic<bool> imguiTextActive;
     extern std::atomic<long> gameTextChecks;
+
+    // PluginManager::GetPluginModule's answer for any plugin name: the module
+    // a rebind treats as the plugin's own.
+    extern std::atomic<HMODULE> pluginModule;
 }

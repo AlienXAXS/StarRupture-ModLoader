@@ -18,6 +18,8 @@ namespace TestDoubles
 {
     std::vector<BlockingCall> blockingCalls;
     std::vector<RebindCall>   rebindCalls;
+    std::vector<ReloadQuery>  reloadQueries;
+    bool                      needsReloadAnswer = false;
 
     static const IPluginSelf* s_selves[2] = {};
 
@@ -25,6 +27,8 @@ namespace TestDoubles
     {
         blockingCalls.clear();
         rebindCalls.clear();
+        reloadQueries.clear();
+        needsReloadAnswer = false;
     }
 
     void SetPluginSelves(const IPluginSelf* a, const IPluginSelf* b)
@@ -50,9 +54,26 @@ namespace Hooks::Input
         TestDoubles::blockingCalls.push_back({ owner, comboStr, blocking });
     }
 
-    void UpdateKeybindByName(const char* pluginName, const char* oldCombo, const char* newCombo)
+    static std::string Joined(const std::vector<KeybindSetting>& settings)
     {
-        TestDoubles::rebindCalls.push_back({ pluginName, oldCombo, newCombo });
+        std::string out;
+        for (const KeybindSetting& s : settings)
+            out += s.id + "=" + s.value + ";";
+        return out;
+    }
+
+    void UpdateKeybindByName(const char* pluginName, const char* settingId,
+                             const char* oldCombo, const char* newCombo,
+                             const std::vector<KeybindSetting>& otherSettings)
+    {
+        TestDoubles::rebindCalls.push_back({ pluginName, settingId, oldCombo, newCombo, Joined(otherSettings) });
+    }
+
+    bool KeybindNeedsReload(const char* pluginName, const char* settingId, bool blank,
+                            const std::vector<KeybindSetting>& otherSettings)
+    {
+        TestDoubles::reloadQueries.push_back({ pluginName, settingId, blank, Joined(otherSettings) });
+        return TestDoubles::needsReloadAnswer;
     }
 }
 
