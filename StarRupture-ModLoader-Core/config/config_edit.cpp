@@ -602,7 +602,7 @@ namespace ConfigEdit
         auto it = s_tables.find(pluginName);
         if (it != s_tables.end())
             Store(it->second, section, key, value);
-        // The file has the key as the plugin wants it, changed or not.
+        // The file has the key as its writer wants it, changed or not.
         ClearSaveErrorLocked(pluginName, section, key);
     }
 }

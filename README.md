@@ -253,6 +253,8 @@ splash have none. How a plugin declares these is in the SDK's `PluginDevelopment
 - The plugin hears each change as you make it. The `.ini` is written when you let go of a slider
   or confirm a value. A value a plugin writes to its own `.ini` shows at once, and Reload picks up
   settings the new build added.
+- If a change in the tab can't be saved, a **Not saved** line under the setting says whether the
+  text or the settings file is the problem. <sup>[✦](#msantoro12)</sup>
 
 ### Settings tab
 

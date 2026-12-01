@@ -115,16 +115,18 @@ without it.
 
 A console program, not a plugin: it runs on its own, with no game and no DLLs to copy anywhere.
 
-It compiles the loader's own `config/config_edit.cpp`, `config/config_manager.cpp` and
-`UI/plugin_panel_registry.cpp` and replaces only what those call out to (the keybind registry, the
+It compiles the loader's own `config/config_edit.cpp`, `config_manager.cpp`, `config_notify.cpp`,
+`config_admin.cpp` and `config_value_check.cpp` (the last two are the settings interface) and
+`UI/plugin_panel_registry.cpp`, and replaces only what those call out to (the keybind registry, the
 plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
 
 - Registering a schema over an ini that is plain ASCII, UTF-8 bytes, code page bytes, both, or
   UTF-16 changes no value the plugin reads and no value's bytes. An empty value stays empty for
   a text or keybind setting; every other type gets its default back.
-- A plugin's `WriteString`, and `WriteStringForPlugin` under it, return false and leave the file alone for a value it cannot store as
-  given. In both kinds of ini the Config tab and a plugin's `ReadString` give the same text,
-  whichever of them wrote it.
+- For a value that cannot be stored as given, a plugin's `WriteString` returns false and
+  `WriteStringForPlugin` under it returns `CannotHold`, and the file is left alone. In both kinds
+  of ini the Config tab and a plugin's `ReadString` give the same text, whichever of the plugin or
+  that helper wrote it.
 - A UTF-16 ini takes no value, key or section name with U+0A0D, U+FFFE or U+FFFF, or with a
   unit in U+0A00 to U+0AFF directly before one whose low byte is 0x0D, since those can stop it
   being read as UTF-16. At the end of a value, the carriage return that ends the line counts. The
@@ -136,6 +138,10 @@ plugin list, the logger, the window theme -- see `test_doubles.cpp`). It covers:
   nothing: the file, the tab and the last `OnConfigChanged` all give the stored value, no key
   binding moves and the Block toggle stays as it was. While another program holds the file, so it
   cannot be read either, the tab and the plugin keep what they had and no default is passed on.
+- A failed Config tab save leaves a "Not saved" line at the setting, saying whether the text or the
+  file is the problem. A later write to that setting ends it, through the settings interface too.
+  A set the interface refuses or fails to write adds no line, leaves an existing one and leaves the
+  tab on what the file holds.
 - Where the profile API reads a saved value back differently (spaces at either end, quotes around
   it, a trailing tab), the tab, the last `OnConfigChanged` and a key binding take what the plugin
   reads.
@@ -188,7 +194,9 @@ writes its own INI files under `build\tests`. It covers:
   secret no answer says what is stored.
 - Refused values, which get the same answer with and without the check-only flag and leave no trace.
 - Numbers: stored and compared as the declaring plugin's `ReadInt` and `ReadFloat` give them.
-- A UTF-16 INI, a write that fails, and a set made from inside a change callback.
+- A UTF-16 INI, a write that fails, and a set made from inside a change callback. While another
+  program holds the INI, a set or check-only of text outside the code page gets the write-failed
+  code, not the bad-value one (on code page 1252).
 
 ```
 msbuild Tests\ConfigAdminTests\ConfigAdminTests.vcxproj /p:Configuration="Client Release" /p:Platform=x64

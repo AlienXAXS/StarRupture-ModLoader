@@ -3,7 +3,8 @@
 //
 // The code under test is compiled from the loader source as it is:
 //   config/config_admin.cpp, config/config_edit.cpp, config/config_manager.cpp,
-//   config/config_value_check.cpp, UI/plugin_panel_registry.cpp
+//   config/config_value_check.cpp, config/config_notify.cpp,
+//   UI/plugin_panel_registry.cpp
 // Only what those reach outward to is replaced here.
 #include "test_doubles.h"
 

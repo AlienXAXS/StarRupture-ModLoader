@@ -42,9 +42,9 @@ namespace ConfigEdit
 //   Commit      write the value to the INI if it differs from what is on disk,
 //               and move the keybind registration and Blocking state when the
 //               entry is a Keybind that changed.
-//   NoteWritten the plugin wrote this value itself (IPluginConfig::Write*).
-//               Updates the table without firing OnConfigChanged: the writer
-//               already applied its own change.
+//   NoteWritten a value written past the table, by the plugin itself
+//               (IPluginConfig::Write*) or the settings interface. Updates the
+//               table without firing OnConfigChanged: that is the writer's.
 //   SaveErrorText
 //               the line a UI shows at a setting whose save did not happen.
 //   ForgetSaveErrors
@@ -103,8 +103,8 @@ namespace ConfigEdit
 
     // The line to show at a setting whose last save by Commit or SetBlocking did
     // not happen, or null. It stays until the setting is saved, SetLive is called
-    // for it (also with the value it already shows), the plugin writes it, or
-    // ForgetSaveErrors. No file I/O and no allocation.
+    // for it (also with the value it already shows), the plugin or the settings
+    // interface writes it, or ForgetSaveErrors. No file I/O and no allocation.
     const char* SaveErrorText(const char* pluginName, const char* section, const char* key);
     void ForgetSaveErrors(const char* pluginName);
 
@@ -117,8 +117,8 @@ namespace ConfigEdit
     bool GetBlocking(const char* pluginName, const char* section, const char* key);
     void SetBlocking(const char* pluginName, const char* section, const char* key, bool blocking);
 
-    // See the header comment. Called by ConfigWriteString for every successful
-    // plugin write.
+    // See the header comment. Called by WriteStringForPlugin for every
+    // successful write.
     void NoteWritten(const char* pluginName, const char* section, const char* key, const char* value);
 }
 
