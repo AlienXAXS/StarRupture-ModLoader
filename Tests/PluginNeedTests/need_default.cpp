@@ -15,6 +15,8 @@ template<class T> concept HasDrawTriangles = requires(T t) { t.DL_AddTexturedTri
 template<class T> concept HasServerAddress = requires(T t) { t.GetServerAddress; };
 template<class T> concept HasHostRulesState = requires(T t) { t.GetHostRulesState; };
 template<class T> concept HasIsDeniedByHost = requires(T t) { t.IsDeniedByHost; };
+template<class T> concept HasSendToServerPlugin = requires(T t) { t.SendPacketToServerPlugin; };
+template<class T> concept HasSendToClientPlugin = requires(T t) { t.SendPacketToClientPlugin; };
 
 static_assert(!HasImages<IPluginHooks>,                 "Images (v77) is hidden at the default level");
 static_assert(!HasHostRules<IPluginHooks>,              "HostRules (v79) is hidden at the default level");
@@ -23,3 +25,5 @@ static_assert(!HasDrawTriangles<IModLoaderImGui>,       "DL_AddTexturedTriangles
 static_assert(!HasServerAddress<IPluginNetworkChannel>, "GetServerAddress (v80) is hidden at the default level");
 static_assert(!HasHostRulesState<IPluginNetworkChannel>, "GetHostRulesState (v81) is hidden at the default level");
 static_assert(!HasIsDeniedByHost<IPluginNetworkChannel>, "IsDeniedByHost (v82) is hidden at the default level");
+static_assert(!HasSendToServerPlugin<IPluginNetworkChannel>, "SendPacketToServerPlugin (v83) is hidden at the default level");
+static_assert(!HasSendToClientPlugin<IPluginNetworkChannel>, "SendPacketToClientPlugin (v83) is hidden at the default level");
