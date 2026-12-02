@@ -84,7 +84,7 @@ return value says what happened:
 |---|---|
 | 1 | Queued. This does not promise the target registered a handler. |
 | 0 | Not ready (no connection, `IsServerReady()` false, or the client has not reported its plugins yet). |
-| -1 | The other side does not have that plugin loaded. |
+| -1 | The other side does not have that plugin loaded. A client knows this only once the server's plugin list has arrived; before that, or against an older server, a send to a missing plugin returns 1. |
 | -2 | Bad arguments, nothing sent (empty or over-long name or tag, a name with ':' or starting with '$', size over 65536). |
 | -3 | Wrong side: `SendPacketToServerPlugin` on the server, or `SendPacketToClientPlugin` on a client. |
 
