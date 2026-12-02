@@ -3292,8 +3292,8 @@ struct IPluginNetworkChannel
 	//      has no connection (the listen host's own controller has none). Also
 	//      returned when the send itself fails.
 	//  -1  the other side does not have targetPlugin loaded. To the server this
-	//      is known only from a list the server sends after you join; until it
-	//      arrives, or from an older server, the packet goes out and returns 1.
+	//      is known only from a list the server sends after you join; from an
+	//      older server, whose ack has no list, the packet goes out and returns 1.
 	//      From v83 a server sends its list again about a second after its
 	//      plugins change; an older one sends it only when you report, so a
 	//      plugin it loads later returns -1 until then. A very long list can be
