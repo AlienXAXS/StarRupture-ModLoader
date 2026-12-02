@@ -8,7 +8,7 @@ That is the only difference from an ordinary plugin, and it is the whole point. 
 plugin's `PluginInit` happens once the engine is up, which is far too late to patch anything the
 engine touches on the way there.
 
-SDK and starter project: **[StarRupture-PreLoadPlugin-SDK](https://github.com/AlienXAXS/StarRupture-PreLoadPlugin-SDK)**.
+SDK and starter project: **[StarRupture-PreLoadPlugin-SDK](https://github.com/StarRupture-ModLoader/StarRupture-PreLoadPlugin-SDK)**.
 
 ---
 

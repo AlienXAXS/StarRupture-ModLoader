@@ -29,7 +29,7 @@ StarRupture ModLoader is a lightweight plugin-based mod loader for [i]StarRuptur
 It loads automatically using DLL proxy injection, meaning [b]no original game files are modified[/b].
 
 The loader enables runtime fixes, server utilities, and gameplay improvements through optional plugins. On a client it adds an in-game window to manage them; on a dedicated server it adds a console.
-A more detailed readme can be found on the [url=https://github.com/AlienXAXS/StarRupture-ModLoader/blob/main/README.md]github page[/url].
+A more detailed readme can be found on the [url=https://github.com/StarRupture-ModLoader/StarRupture-ModLoader/blob/main/README.md]github page[/url].
 
 [line]
 
@@ -305,7 +305,7 @@ Config file: [i]ModLoader\modloader.ini[/i], created on first launch. The Settin
 A player can be dropped while the host loads a map: the host's game thread does not tick during the load, so the client sees silence, and the engine's stock 60 second timeout disconnects everyone still joining. The mod loader raises both net timeouts to [b]300 seconds[/b]; the Settings tab has a slider and shows what the live net driver is using. [b]Both ends need it[/b], and a genuinely dead connection now holds its player slot for the full timeout.
 
 [b][size=4]Preload plugins[/size][/b]
-A preload plugin is a DLL in [i]ModLoader\Preload\[/i] that runs before the game executable's entry point, to patch code the engine touches on its way up. One that fails is unloaded, reported, and the game boots without it. If you only need engine events, UI, config or networking, use an ordinary plugin instead: it can be hot-reloaded while the game runs. Plugin authors: see the [url=https://github.com/AlienXAXS/StarRupture-Plugin-SDK]Plugin SDK[/url] and the [url=https://github.com/AlienXAXS/StarRupture-PreLoadPlugin-SDK]PreLoad Plugin SDK[/url].
+A preload plugin is a DLL in [i]ModLoader\Preload\[/i] that runs before the game executable's entry point, to patch code the engine touches on its way up. One that fails is unloaded, reported, and the game boots without it. If you only need engine events, UI, config or networking, use an ordinary plugin instead: it can be hot-reloaded while the game runs. Plugin authors: see the [url=https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK]Plugin SDK[/url] and the [url=https://github.com/StarRupture-ModLoader/StarRupture-PreLoadPlugin-SDK]PreLoad Plugin SDK[/url].
 
 [line]
 

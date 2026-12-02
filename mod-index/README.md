@@ -15,15 +15,15 @@ card with an Install button, and on to Nexus, follow [GETTING-LISTED.md](GETTING
   "author": "AlienXAXS",
   "version": "1.2.0",
   "summary": "In-game recipe codex: search any item or recipe.",
-  "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Codex",
-  "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-Codex/main/README.md",
+  "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Codex",
+  "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-Codex/main/README.md",
   "tested_loader": "1.27.0",
   "interface_version_min": 77,
-  "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Codex/releases/download/v1.2.0/Codex-Client.dll",
+  "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Codex/releases/download/v1.2.0/Codex-Client.dll",
   "download_sha256": "ed04640a6abd9ea0e69ad133056e7e0986260743d5b3b4a753814ffa91286f3b",
   "download_size": 4026880,
   "install_files": ["Codex.dll", "Codex.json"],
-  "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Codex/releases/latest/download/Codex-client-manifest.json"
+  "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Codex/releases/latest/download/Codex-client-manifest.json"
 }
 ```
 
@@ -117,7 +117,7 @@ a `server_only` entry, and the check below refuses an entry that has both. The f
   "name": "KeepTicking",
   "author": "AlienXAXS",
   "summary": "Dedicated server plugin: keeps the server producing while no players are online.",
-  "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-KeepTicking",
+  "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-KeepTicking",
   "server_only": true
 }
 ```

@@ -3,7 +3,7 @@
 How the mod loader finds game functions and game-class members across game builds, how a new
 build reaches players without a loader release, and what each failure looks like. For plugin
 authors the request side is in the
-[SDK guide](https://github.com/AlienXAXS/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md);
+[SDK guide](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md);
 for players the short version is the README's [Game updates](README.md#game-updates).
 
 A game update moves functions and fields. The version object map (v map) is the one place that says where they
@@ -289,7 +289,7 @@ rows. On a build that does not have all six, it returns null, the same as the im
 
 A plugin can group the keys one part of it needs into a feature, with a plain-English title and
 the config entries it drives. How to declare one is in the SDK guide
-([Features](https://github.com/AlienXAXS/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md#features----declarefeature)).
+([Features](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md#features----declarefeature)).
 
 What the loader does with it:
 - A key that fails (step 4 of [Selection](#selection)) and belongs to a declared feature turns
@@ -626,7 +626,7 @@ of refusing the plugin. Older plugins are accepted too, as [Admission](#admissio
 A plugin's own rows are only as current as its last release. A released plugin reads every game value from
 the shared version map and loads on every current game build, so its rows move there before its release.
 To have the pipeline keep a value current on every game build, open an issue on the
-[SDK repository](https://github.com/AlienXAXS/StarRupture-Plugin-SDK/issues) with your plugin's name and the
+[SDK repository](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK/issues) with your plugin's name and the
 `Class::Member` list. We add the key to the shared version map and to the CI key list, and sign and publish
 the rows. What we add:
 

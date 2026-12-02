@@ -1,5 +1,5 @@
 # StarRupture ModLoader
-[![Build and Release](https://github.com/AlienXAXS/StarRupture-ModLoader/actions/workflows/release.yml/badge.svg)](https://github.com/AlienXAXS/StarRupture-ModLoader/actions/workflows/release.yml)
+[![Build and Release](https://github.com/StarRupture-ModLoader/StarRupture-ModLoader/actions/workflows/release.yml/badge.svg)](https://github.com/StarRupture-ModLoader/StarRupture-ModLoader/actions/workflows/release.yml)
 
 A plugin-based mod loader for [StarRupture](https://store.steampowered.com/app/1631270/StarRupture/). Loads automatically via DLL proxy injection — no game files are modified.
 
@@ -23,7 +23,7 @@ Found a bug? [Tell us on Discord](https://discord.gg/G5a4GYsvrz) and attach your
 
 ### 1. Download the right ZIP
 
-Two builds are published on the [releases page](https://github.com/AlienXAXS/StarRupture-ModLoader/releases):
+Two builds are published on the [releases page](https://github.com/StarRupture-ModLoader/StarRupture-ModLoader/releases):
 
 | ZIP | Use for |
 |---|---|
@@ -594,12 +594,12 @@ the rest of the session.
 
 ## Developing Your Own Plugins
 
-Use the [StarRupture-Plugin-SDK](https://github.com/AlienXAXS/StarRupture-Plugin-SDK) — it has everything you need (headers, UE5 SDK, an example plugin, and a pre-built `dwmapi.dll`) without requiring a fork of this repo. Clone the SDK with `git clone --recursive` (the `StarRupture SDK` submodule holds the game headers) into the same parent folder as your plugin repo: plugin projects look for `../StarRupture-Plugin-SDK/include` unless you set `PluginSDKInclude`.
+Use the [StarRupture-Plugin-SDK](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK) — it has everything you need (headers, UE5 SDK, an example plugin, and a pre-built `dwmapi.dll`) without requiring a fork of this repo. Clone the SDK with `git clone --recursive` (the `StarRupture SDK` submodule holds the game headers) into the same parent folder as your plugin repo: plugin projects look for `../StarRupture-Plugin-SDK/include` unless you set `PluginSDKInclude`.
 
 Plugins can also submit many textured triangles in one call with
 `IModLoaderImGui::DL_AddTexturedTriangles` (interface v78, ModLoader 1.25.0 or newer). This function
 must be called from a render callback. See the SDK's
-[PluginDevelopment.md](https://github.com/AlienXAXS/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md)
+[PluginDevelopment.md](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md)
 for plugin interface requirements and development guidance.
 
 A plugin declares its settings as a config schema (string, integer, float, boolean, keybind or a
@@ -906,7 +906,7 @@ One failing can never stop the game launching: it is unloaded, reported, and the
 without it. That is deliberately the opposite of the loader's own pattern preflight, and it is
 what makes an outdated preload plugin safe to leave installed across a game update.
 
-- SDK and starter project: [StarRupture-PreLoadPlugin-SDK](https://github.com/AlienXAXS/StarRupture-PreLoadPlugin-SDK)
+- SDK and starter project: [StarRupture-PreLoadPlugin-SDK](https://github.com/StarRupture-ModLoader/StarRupture-PreLoadPlugin-SDK)
 - Design and rules: [Preload.md](Preload.md)
 
 If you only need engine events, UI, config or networking, use an ordinary plugin — you get
@@ -946,7 +946,7 @@ the whole API and you can hot-reload it while the game runs.
 The mod loader carries a version map: for each game build it lists, where the functions and
 game-class members it and its plugins read are. A build in the version map runs with no loader update.
 Plugins that declare they take their game data from the version map (`PLUGIN_MAP_MIGRATED` in their
-`PluginInfo`, see the [SDK guide](https://github.com/AlienXAXS/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md))
+`PluginInfo`, see the [SDK guide](https://github.com/StarRupture-ModLoader/StarRupture-Plugin-SDK/blob/main/PluginDevelopment.md))
 run on any listed build. A plugin that does not declare it loads only on the build it was compiled
 against, and shows **Incompatible** on the others.
 
