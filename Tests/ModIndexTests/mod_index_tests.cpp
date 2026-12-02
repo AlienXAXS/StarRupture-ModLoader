@@ -7,6 +7,7 @@
 #include "auto_update/mod_index_fetcher.h"
 #include "auto_update/mod_index_signed.h"
 #include "auto_update/mod_install.h"
+#include "auto_update/version_compare.h"
 #include "plugins/plugin_interface.h"
 #include "utils/sha256.h"
 #include "auto_update/feed_fetch.h"
@@ -421,8 +422,22 @@ namespace
 		Check(r.entries.size() >= 5, "sample: has entries");
 		for (const Entry& e : r.entries)
 			Check(IsAllowedPageUrl(e.pageUrl) && !e.id.empty() && !e.name.empty() && e.interfaceVersionMin > 0, ("sample: complete entry " + e.id).c_str());
+		// tested_loader is a release number, X.Y.Z, on every entry but the four listed without one
+		size_t stated = 0;
 		for (const Entry& e : r.entries)
-			Check((e.testedLoader.empty() || e.testedLoader == "1.27.0") && IsAllowedReadmeUrl(e.readmeUrl), ("sample: tested_loader and readme_url on " + e.id).c_str());
+		{
+			const std::string& v = e.testedLoader;
+			const bool release = std::count(v.begin(), v.end(), '.') == 2 && v.back() != '.'
+				&& v.find_first_not_of("0123456789.") == std::string::npos && AutoUpdateVersion::ParseVersion(v.c_str()).valid;
+			const bool without = v.empty() && (e.id == "serverutility" || e.id == "keepticking" || e.id == "persistentidfix" || e.id == "confirmhotkey");
+			Check((release || without) && IsAllowedReadmeUrl(e.readmeUrl), ("sample: tested_loader and readme_url on " + e.id).c_str());
+			stated += !v.empty();
+		}
+		// a value the parser drops (a number, an empty string) reads as missing, so count the keys too
+		size_t keys = 0;
+		for (size_t at = text.find("\"tested_loader\""); at != std::string::npos; at = text.find("\"tested_loader\"", at + 1))
+			++keys;
+		Check(keys == stated, "sample: every tested_loader in the file is read");
 		// every entry but the two server-only ones installs, as the loader reads it
 		for (const Entry& e : r.entries)
 			Check(e.install.dllFile.empty() == (e.id == "serverutility" || e.id == "keepticking"), ("sample: install fields on " + e.id).c_str());
