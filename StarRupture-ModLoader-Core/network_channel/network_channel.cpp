@@ -1859,8 +1859,12 @@ namespace
                 continue;
             }
             if (!SendAck(conn, ack))
+            {
+                // Try again after the next settle, or the client keeps the old list.
+                s_changedMs = nowMs;
                 ModLoaderLogger::LogWarn(
                     L"[NetworkChannel] Could not send client %p the new plugin list", conn);
+            }
         }
     }
 
