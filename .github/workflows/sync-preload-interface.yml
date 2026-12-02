@@ -21,7 +21,7 @@ jobs:
       - name: Checkout PreLoad Plugin SDK repo
         uses: actions/checkout@v4
         with:
-          repository: AlienXAXS/StarRupture-PreLoadPlugin-SDK
+          repository: StarRupture-ModLoader/StarRupture-PreLoadPlugin-SDK
           token: ${{ secrets.SDK_REPO_PAT }}
           path: sdk
 

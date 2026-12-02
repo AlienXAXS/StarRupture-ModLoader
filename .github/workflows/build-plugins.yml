@@ -34,7 +34,7 @@ jobs:
           GH_TOKEN: ${{ secrets.PLUGIN_BUILD_PAT }}
           SELECTION: ${{ inputs.plugins }}
         run: |
-          owner="AlienXAXS"
+          owner="StarRupture-ModLoader"
 
           # "<selection name>:<repo name>" — most repos are StarRupture-Plugin-<name>,
           # but not all of them, so the repo is spelled out rather than derived.

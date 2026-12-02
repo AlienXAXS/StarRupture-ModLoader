@@ -38,7 +38,7 @@
 #ifdef _DEBUG
 #  define UPDATER_DEBUG_FORCE_UPDATE 0
 #  define UPDATER_DEBUG_MANIFEST_URL \
-       "https://github.com/AlienXAXS/StarRupture-ModLoader/releases/latest/download/manifest-client.json"
+       "https://github.com/StarRupture-ModLoader/StarRupture-ModLoader/releases/latest/download/manifest-client.json"
 #else
 #  define UPDATER_DEBUG_FORCE_UPDATE 0
 #endif

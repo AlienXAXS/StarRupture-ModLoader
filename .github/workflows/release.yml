@@ -491,7 +491,7 @@ jobs:
       - name: Checkout plugin SDK repo
         uses: actions/checkout@v4
         with:
-          repository: AlienXAXS/StarRupture-Plugin-SDK
+          repository: StarRupture-ModLoader/StarRupture-Plugin-SDK
           token: ${{ secrets.SDK_REPO_PAT }}
           path: sdk
 
@@ -559,7 +559,7 @@ jobs:
 
           cd sdk
           gh release create $tag `
-            --repo AlienXAXS/StarRupture-Plugin-SDK `
+            --repo StarRupture-ModLoader/StarRupture-Plugin-SDK `
             --title "Plugin SDK $tag" `
             --notes "Auto-synced from modloader $tag.`n`nDownload ``dwmapi-Client.dll`` or ``dwmapi-Server.dll`` to test your plugin locally (rename to ``dwmapi.dll`` before deploying)." `
             "..\dwmapi-Client.dll" `
