@@ -261,14 +261,14 @@ static void CheckFreeSites()
     CHECK(retire < untrack && untrack < unmap);
     CHECK(step.find("SyncCuts") == std::string::npos);
 
-    // Every FreeLibrary in the loader. A new one that can unmap a plugin goes
+    // Every FreeLibrary and FreeLibraryAndExitThread in the loader. A new one that can unmap a plugin goes
     // through the call gate; any other is added here.
     const std::map<std::wstring, int> expected = {
         { L"plugin_call_gate.cpp",   1 },   // the free step
         { L"plugin_dll_version.h",   1 },   // mapped to read it: none of its code ran
-        { L"feed_fetch.cpp",         1 },   // the loader's own module, when its thread can't start
+        { L"feed_fetch.cpp",         2 },   // the loader's own module: when its thread can't start, and as the thread exits
         { L"preload_manager.cpp",    7 },   // preload DLLs, whose hooks are never skipped
-        { L"imgui_backend.cpp",      1 },   // the loader's own module
+        { L"imgui_backend.cpp",      2 },   // the loader's own module, and as its job thread exits
         { L"imgui_backend_shim.cpp", 2 },   // the render host DLL
     };
     std::map<std::wstring, int> found;
@@ -277,8 +277,9 @@ static void CheckFreeSites()
         if (entry.path().extension() != L".cpp" && entry.path().extension() != L".h")
             continue;
         const std::string text = StripLineComments(ReadSource(entry.path()));
-        for (size_t at = text.find("FreeLibrary("); at != std::string::npos; at = text.find("FreeLibrary(", at + 1))
-            ++found[entry.path().filename().wstring()];
+        for (const char* call : { "FreeLibrary(", "FreeLibraryAndExitThread(" })
+            for (size_t at = text.find(call); at != std::string::npos; at = text.find(call, at + 1))
+                ++found[entry.path().filename().wstring()];
     }
     CHECK(found == expected);
 }
