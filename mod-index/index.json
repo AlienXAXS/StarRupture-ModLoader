@@ -5,15 +5,15 @@
     "author": "AlienXAXS",
     "version": "1.3.0",
     "summary": "In-game recipe codex: search any item or recipe and see what it is crafted from and what it produces.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Codex",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Codex",
     "interface_version_min": 77,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-Codex/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Codex/releases/download/v1.3.0/Codex-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-Codex/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Codex/releases/download/v1.3.0/Codex-Client.dll",
     "download_sha256": "c70d4dcbbba682452a107b903baa1c1bf3495bcd43dbe3867b76a86c58fe4ec4",
     "download_size": 4206592,
     "install_files": ["Codex.dll", "Codex.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Codex/releases/latest/download/Codex-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Codex/releases/latest/download/Codex-client-manifest.json"
   },
   {
     "id": "bettercheats",
@@ -21,15 +21,15 @@
     "author": "AlienXAXS",
     "version": "0.27.0",
     "summary": "In-game cheat menu. Settings are saved per save.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-BetterCheats",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterCheats",
     "interface_version_min": 77,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-BetterCheats/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-BetterCheats/releases/download/v0.27.0/BetterCheats-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-BetterCheats/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterCheats/releases/download/v0.27.0/BetterCheats-Client.dll",
     "download_sha256": "aa80a0a66e5e0f54e9a09a498395823a6c426b2fe7a7c7766070cf17b9a997c0",
     "download_size": 5840384,
     "install_files": ["BetterCheats.dll", "BetterCheats.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-BetterCheats/releases/latest/download/BetterCheats-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterCheats/releases/latest/download/BetterCheats-client-manifest.json"
   },
   {
     "id": "betterdrone",
@@ -37,15 +37,15 @@
     "author": "AlienXAXS",
     "version": "0.27.0",
     "summary": "Raises the building drone limits and adds drone controls and tools.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-BetterDrone",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterDrone",
     "interface_version_min": 74,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-BetterDrone/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-BetterDrone/releases/download/v0.27.0/BetterDrone-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-BetterDrone/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterDrone/releases/download/v0.27.0/BetterDrone-Client.dll",
     "download_sha256": "6795965f2edb64b3f641abfb4f3e18faae9160e3b34460b35d4a6b11a569c61b",
     "download_size": 4876800,
     "install_files": ["BetterDrone.dll", "BetterDrone.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-BetterDrone/releases/latest/download/BetterDrone-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-BetterDrone/releases/latest/download/BetterDrone-client-manifest.json"
   },
   {
     "id": "compass",
@@ -53,15 +53,15 @@
     "author": "AlienXAXS",
     "version": "0.23.0",
     "summary": "A compass bar on the HUD showing nearby entities and points of interest in the direction you face.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Compass",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Compass",
     "interface_version_min": 74,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-Compass/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Compass/releases/download/v0.23.0/Compass_Plugin-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-Compass/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Compass/releases/download/v0.23.0/Compass_Plugin-Client.dll",
     "download_sha256": "b304767def84ea5ca91db0285bcd9efbcc50a999771611d581a191322cb26720",
     "download_size": 128000,
     "install_files": ["Compass_Plugin.dll", "Compass_Plugin.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-Compass/releases/latest/download/Compass_Plugin-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-Compass/releases/latest/download/Compass_Plugin-client-manifest.json"
   },
   {
     "id": "cameracontrols",
@@ -69,15 +69,15 @@
     "author": "AlienXAXS",
     "version": "0.3.0",
     "summary": "A keyframe camera timeline: fly a free camera, drop keyframes, then scrub and tune the shot.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-CameraControls",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-CameraControls",
     "interface_version_min": 73,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-CameraControls/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-CameraControls/releases/download/v0.3.0/CameraControls-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-CameraControls/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-CameraControls/releases/download/v0.3.0/CameraControls-Client.dll",
     "download_sha256": "3eb6f210821ce42fd5dd49b031efca74c04b4a877360a9a7a6e7b8cbeb779425",
     "download_size": 477184,
     "install_files": ["CameraControls.dll", "CameraControls.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-CameraControls/releases/latest/download/CameraControls-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-CameraControls/releases/latest/download/CameraControls-client-manifest.json"
   },
   {
     "id": "productionviewer",
@@ -85,15 +85,15 @@
     "author": "AlienXAXS",
     "version": "0.20.0",
     "summary": "Tracks every item your factories produce and consume in a live, searchable dashboard.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-ProductionViewer",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-ProductionViewer",
     "interface_version_min": 77,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-ProductionViewer/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-ProductionViewer/releases/download/v0.20.0/ProductionViewer-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-ProductionViewer/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-ProductionViewer/releases/download/v0.20.0/ProductionViewer-Client.dll",
     "download_sha256": "b7f4cdda4b6327e11ca1dcb6b065cd7d9506ab773d6e991f15b32bde67fd3ed1",
     "download_size": 3617792,
     "install_files": ["ProductionViewer.dll", "ProductionViewer.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-ProductionViewer/releases/latest/download/ProductionViewer-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-ProductionViewer/releases/latest/download/ProductionViewer-client-manifest.json"
   },
   {
     "id": "axrupturetimer",
@@ -101,15 +101,15 @@
     "author": "AlienXAXS",
     "version": "0.12.0",
     "summary": "An overlay showing what the Rupture Wave is doing, how long until it changes and what comes next.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-RuptureTimer",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-RuptureTimer",
     "interface_version_min": 74,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-RuptureTimer/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-RuptureTimer/releases/download/v0.12.0/RuptureTimer-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-RuptureTimer/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-RuptureTimer/releases/download/v0.12.0/RuptureTimer-Client.dll",
     "download_sha256": "ed83838e60c3d1bf2ae7ca1163d9c174252e7eddb81f9ebe76e34b31fb6ccd4b",
     "download_size": 87552,
     "install_files": ["RuptureTimer.dll", "RuptureTimer.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-RuptureTimer/releases/latest/download/RuptureTimer-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-RuptureTimer/releases/latest/download/RuptureTimer-client-manifest.json"
   },
   {
     "id": "minimap",
@@ -150,15 +150,15 @@
     "author": "AlienXAXS",
     "version": "0.23.0",
     "summary": "What Am I Looking At: shows what you are pointing at, with details.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-WAILA",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-WAILA",
     "interface_version_min": 77,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-WAILA/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-WAILA/releases/download/v0.23.0/Waila-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-WAILA/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-WAILA/releases/download/v0.23.0/Waila-Client.dll",
     "download_sha256": "4987af1ae70916b78bec739beaef29c02ad14461191612b18790a9d2075329f0",
     "download_size": 346112,
     "install_files": ["Waila.dll", "Waila.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-WAILA/releases/latest/download/Waila-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-WAILA/releases/latest/download/Waila-client-manifest.json"
   },
   {
     "id": "waveoptimiser",
@@ -166,15 +166,15 @@
     "author": "AlienXAXS",
     "version": "0.14.0",
     "summary": "Optimises how rupture waves are handled, on the client and on dedicated servers.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-WaveOptimiser",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-WaveOptimiser",
     "interface_version_min": 73,
     "tested_loader": "1.28.0",
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-WaveOptimiser/main/README.md",
-    "download_url": "https://github.com/AlienXAXS/StarRupture-Plugin-WaveOptimiser/releases/download/v0.14.0/WaveOptimiser-Client.dll",
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-WaveOptimiser/main/README.md",
+    "download_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-WaveOptimiser/releases/download/v0.14.0/WaveOptimiser-Client.dll",
     "download_sha256": "d5bf874994d86e63ffe7da768ebf4fc7e008f4212bbf850f72dec3fabbfff732",
     "download_size": 75264,
     "install_files": ["WaveOptimiser_Plugin.dll", "WaveOptimiser_Plugin.json"],
-    "update_manifest_url": "https://github.com/AlienXAXS/StarRupture-Plugin-WaveOptimiser/releases/latest/download/WaveOptimiser-client-manifest.json"
+    "update_manifest_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-WaveOptimiser/releases/latest/download/WaveOptimiser-client-manifest.json"
   },
   {
     "id": "gotoitem",
@@ -198,10 +198,10 @@
     "author": "AlienXAXS",
     "version": "0.20.0",
     "summary": "Dedicated server plugin: set server options on the command line and run server commands over Source RCON.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-ServerUtility",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-ServerUtility",
     "server_only": true,
     "interface_version_min": 79,
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-ServerUtility/main/README.md"
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-ServerUtility/main/README.md"
   },
   {
     "id": "keepticking",
@@ -209,10 +209,10 @@
     "author": "AlienXAXS",
     "version": "0.19.0",
     "summary": "Dedicated server plugin: keeps the server producing while no players are online.",
-    "page_url": "https://github.com/AlienXAXS/StarRupture-Plugin-KeepTicking",
+    "page_url": "https://github.com/StarRupture-ModLoader/StarRupture-Plugin-KeepTicking",
     "server_only": true,
     "interface_version_min": 70,
-    "readme_url": "https://raw.githubusercontent.com/AlienXAXS/StarRupture-Plugin-KeepTicking/main/README.md"
+    "readme_url": "https://raw.githubusercontent.com/StarRupture-ModLoader/StarRupture-Plugin-KeepTicking/main/README.md"
   },
   {
     "id": "persistentidfix",
