@@ -36,42 +36,17 @@ A more detailed readme can be found on the [url=https://github.com/StarRupture-M
 [b][size=6]What's new[/size][/b]
 
 [list]
-[*]A server can now turn a plugin feature off for the players on it. It keeps a list of plugin and feature pairs; a feature on the list is off whatever the game build allows, and comes back when it leaves the list. The new console command [b]features[/b] shows every feature with its state and manages the list. See Server rules below
-[*]A server sends that list to its players: when a player's mod loader has sent its feature list, the server sends its list back, and the player's loader switches those features off within a moment, also for a plugin that loads or reloads later. A text the server sets with [b]features hostmessage[/b] goes with it into the player's ModLoader.log. A list a player set on their own PC is kept apart from the server's
-[*]A server's ModLoader.log now warns once when a player joins on a different game build than the server's, for example "Player 'X' runs game build CL-130045, this server runs CL-127004". Nothing is refused
-[*]The dedicated server now has the same version object map coverage as the game client: built-in rows for its game build (CL-127004) and its own signed version map file, so a server game update can be covered without a loader update. Server plugins that take their game data from the version map survive server updates
-[*]The dedicated server now runs the same start check on the game's classes as the client, against a table made from the server's own game files. The client's check now has a table for each game build it supports (CL-127004 and CL-130045) and covers more of the game's classes (259 for CL-130045, 255 for CL-127004, where it was 159)
-[*]The client now takes its game classes from the CL-130045 game files and still runs on CL-127004. The version object map keeps the rows for both builds
-[*]If the game does not finish starting within 2 minutes on a game build the mod loader was not made for, the message now says so and what to check, instead of saying the game layout changed. The wait is now a true 2 minute limit; before, it could run much longer
-[*]For plugin authors: a plugin can export [b]GetPluginWireInfo[/b] to list other versions of itself whose data it can read
-[*]On the dedicated server, the HTTP method of a request now reaches plugins correctly, so the web panels of server plugins can POST again
-[*]A message with a percent sign in it, such as a web address a plugin or the server logged, no longer risks a fault or a stuck log in the mod loader's log
-[*]When a fault happens inside the game's world-end call, the mod loader still swallows it as before, and now writes the exception code, the fault address, the registers and a short call stack to ModLoader.log
-[*]For plugin authors: plugin interface v79 adds IPluginHostRules (reached as hooks->HostRules) with SetRules, SetRulesForConnection, ClearConnection, RegisterOnClientFeatures, SetVersionMinimums, RegisterOnClientBelowMinimum, GetClientFeatures, AskAdmin, AdminMessage and RegisterOnAdminAnswer, for the server's loader only (on any other process the calls warn once and do nothing). These calls do nothing for a server host until a server plugin uses them. Plugins can also export the optional GetPluginWireInfo to say which other versions of themselves exchange data with them. The mod loader now accepts plugin interface 70 to 79
-[*]New image library: mods that use it get item and building pictures from one place in the loader. See Image library below
-[*]The mouse wheel no longer stops working after it was first used while a blocked mod key was held
-[*]Keys a mod blocks are released when the mod is unloaded or reloaded, instead of staying blocked
-[*]Mod overlay buttons can now be clicked while the build menu is open
-[*]The build menu is now found on the game's menu layer, so a mod that waits for it to close sees it in every case
-[*]A mod feature made for the newer game update now shows as "not in this game version" in the hook failures list on the current game version, instead of as a problem to report
-[*]Better Drone's building drone, restore-state and hotbar functions are now rows of the version object map for both game builds (the hotbar is for the newer game update and does nothing on the current game version)
-[*]The save and persistent ID functions the PersistentIdFix mod looks up are now rows of the version object map for both game builds, so the mod finds all of them on either one
-[*]Mod windows no longer flicker while a save loads, and blink less after Alt-Tab
-[*]After a graphics crash (the game losing its graphics device), the mod windows come back by themselves: they stay off for one launch as a precaution, and ModLoader.log says so. Before, they stayed off until you edited modloader.ini. If your mod windows are still off from an earlier version, set [b]Enabled=1[/b] under [b][UI][/b] in [i]ModLoader\modloader.ini[/i]
-[*]ModLoader.log now records why the graphics device was lost and which step of a game icon copy failed, to help find the cause of a problem
-[*]For plugin authors: plugins can read game pictures through the image library (plugin interface v77, ModLoader 1.24.0 or newer)
-[*]Plugin textures and icons load much faster: a 256x256 upload went from about 29 ms to about 0.7 ms, and copying a game icon from about 29 ms to about 0.3 ms. The short freeze when the first texture loads is gone too
-[*]Mod windows blink far less when the game gains or loses focus, for example after Alt-Tab
-[*]When the game has updated ahead of the mod loader, the game keeps loading while the mod loader's message is up, instead of freezing for up to 3 minutes. The message stays on top of the game window
-[*]A fresh install opens a window titled [b]Mod Loader Installed[/b] instead of [b]Plugins Updated[/b]
-[*]Quieter log when adapting to new game versions: differences against another build's row in the version object map (v map) are Debug lines, not warnings. The v map maps each game version's objects (functions, fields, sizes) for easy access
-[*]The loader skips version map rows it does not recognise instead of refusing the whole version map, so later versions of it can add new kinds of rows
-[*]At every start the loader checks whether a newer version object map is out and, if so, uses it on that start, so a game update can be covered at once. The check is one small request that answers "nothing newer" in a few bytes, and if it fails (offline, a timeout, a bad file) the copy kept last time is used and the game starts as usual. The old once-a-day wait is gone
-[*]For plugin authors: plugins can ask for the size of a game struct the game does not describe, a native member needs no size with PLUGIN_FIELD_ANY_SIZE, and plugins can ask where the game puts a function's parameters (also for Blueprint classes that load later, with the new PLUGIN_FIELD_LATE flag). The plugin interface version is unchanged
-[*]For plugin authors: plugin interface v78 adds a call that draws many textured triangles at once, so a plugin with a large set of icons, a GPU-drawn map for example, needs one draw call instead of one per icon (ModLoader 1.25.0 or newer). Added by Kian369
-[*]A mod that has to wait for the game's graphics while it shuts down can now be unloaded or reloaded: the loader no longer holds its own windows up while it waits, and the mod's row in the plugin list says it is being unloaded
-[*]When the game updates to a build the version object map does not list yet, the mod loader no longer switches itself off. It runs with the newest known build's values, checks each one against your game before using it, and switches off only the mod features that do not check out. A window at the main menu says so. If a session on such a build crashes or is force-closed, the next start runs without mods and says how to try again. See Game updates below
-[*]A mod made for the game build you are running is no longer shown as incompatible when a game update changed only some of the game classes the mod loader's start check reads. If a class every mod depends on changed, all mods still stay off. A mod that names no build, or another one, and does not take its game data from the version object map is still refused then
+[*][b]Browse tab:[/b] find, install and update mods in game. Turn mods off, uninstall or restore them, and read a mod's README. Server mods link to their page.
+[*][b]Safer updates:[/b] updates come only from GitHub or the mod's own site, and never replace a newer version with an older one. RELOAD and UNLOAD wait for a mod to finish first.
+[*][b]Fixes:[/b] passwords and other launch options no longer show in the logs. Mod web pages work again. A mod that needs a newer loader says which version. Vortex users get a tip on keeping an update.
+[*]The [b]hooks[/b] console command now shows the hook list (it showed hook failures before). [b]hookfailures[/b] and [b]hooklist[/b] still work.
+[*]For plugin authors: two plugins that work together can now send a message to each other by name, one on the client and one on the server (plugin interface v83, [b]hooks->Network->SendPacketToServerPlugin[/b] and [b]SendPacketToClientPlugin[/b]). The call says whether the message was queued, the other side is not ready, or it does not have that plugin. A server now sends connected players its plugin list again when its plugins change, so a plugin it loads later can be reached without a rejoin.
+[*]For plugin authors: a plugin can ask whether another plugin is loaded and enabled, and which version it is (plugin interface v80, [b]hooks->Registry->GetPluginVersion[/b]). A plugin that is disabled, unloaded, being reloaded or switched off after a crash reads as not loaded
+[*]For plugin authors: a plugin can list the features every running plugin declares (plugin interface v80, [b]hooks->Registry->GetDeclaredFeatures[/b]), one row per plugin and per feature with its id, whether it is on in this game build, and its title. The mod loader also writes the same list to [i]ModLoader\Logs\declared-features.v1.txt[/i] once the plugins have started and after each reload
+[*]For plugin authors: a client plugin can read the address of the server it is connected to (plugin interface v80, [b]hooks->Network->GetServerAddress[/b]), so it can pin a secret it was paired with to that server. It gives no address on a dedicated server, before the player has joined a server, or when the loader could not place the engine call on that game build. The mod loader never logs the address
+[*]For plugin authors: a plugin can read the project's signed plugin catalog (plugin interface v80, [b]hooks->Registry->GetFeatureCatalog[/b]): the plugins and the features they declare, with the game builds each feature is off in. The mod loader fetches it once per launch, checks the signature, keeps the last good copy and refuses an older file. There is no catalog yet on a dedicated server
+[*]For plugin authors: a plugin can use a newer loader feature only when the running loader has it, instead of declaring the newer level and being refused by older loaders (plugin interface v80). It sets PLUGIN_NEEDS_INTERFACE to the oldest loader it runs on and PLUGIN_OPTIONAL_INTERFACE to the newest level it may use, and calls PluginHostHas(n) or an accessor such as PluginOptRegistry; on a loader without the feature the accessor returns nothing and the feature is simply off. A loader below 80 never calls the plugin's optional [b]PluginSetHostInfo[/b] export, so the plugin keeps working there
+[*]For plugin authors: the plugin SDK's main branch now changes only when a mod loader release comes out, so a plugin built from it matches a released loader. Header changes that are not released yet go to the SDK's next branch.
 [/list]
 
 [line]
@@ -80,7 +55,7 @@ A more detailed readme can be found on the [url=https://github.com/StarRupture-M
 
 Open it from the MOD LOADER menu row or with F2, as above. The [b]~[/b] key (rebindable) opens the developer console. [b]Esc[/b] closes it, and [b]1[/b] to [b]5[/b] open Plugins, Config, Settings, Logging and Theme while the window has the focus (not while a text box, a slider drag or a keybind capture is taking keys). [b]Tab[/b] and the arrow keys move between buttons and fields, in plugin windows too (not over the game's own menus, where the keyboard stays with the game), and [b]Space[/b] or [b]Enter[/b] uses the one picked; the Settings tab can turn that off. ✦
 
-Tabs down the left: [b]Plugins[/b], [b]Config[/b], [b]Settings[/b], [b]Logging[/b], [b]Theme[/b] and [b]About[/b] (the build tag and the plugins currently loaded). A splash window shows startup progress. In the main menu a bottom-left banner shows the build tag, plugin count and open key, plus a red note when an update is available.
+Tabs down the left: [b]Plugins[/b], [b]Config[/b], [b]Browse[/b], [b]Settings[/b], [b]Logging[/b], [b]Theme[/b] and [b]About[/b] (the build tag and the plugins currently loaded). A splash window shows startup progress. In the main menu a bottom-left banner shows the build tag, plugin count and open key, plus a red note when an update is available.
 
 [b][size=4]Plugins[/size][/b]
 
@@ -101,7 +76,7 @@ Tabs down the left: [b]Plugins[/b], [b]Config[/b], [b]Settings[/b], [b]Logging[/
 [*][b]Needs Update[/b] names the side that is behind: the plugin or the mod loader.
 [*][b]Incompatible[/b] on a game build other than the one a plugin was built for says the plugin needs an update. It still loads on its own build.
 [*][b]WHY?[/b] on a Hooks Failed row reopens the report.
-[*]Unload removes the panels, widgets and callbacks the plugin registered. If the overlay is still drawing the plugin's panel after about a second, the unload is skipped: the plugin is shut down and shows [b]Unloaded[/b], but its DLL stays mapped. [b]LOAD[/b] or [b]RELOAD[/b] retries.
+[*]Unload removes the panels, widgets and callbacks the plugin registered. The mod loader never frees a plugin's DLL while a call into the plugin is running. If a call is still running after about a second, the plugin is not unloaded and the list asks you to press [b]RELOAD[/b] or [b]UNLOAD[/b] again. If one is still running after the plugin has shut down, the plugin shows [b]Shut down[/b] and its DLL stays mapped until you press [b]UNLOAD[/b] or [b]RELOAD[/b] again (only [b]UNLOAD[/b] if the plugin is disabled, uninstalled or may not be loaded right now).
 [/list]
 
 [b][size=4]Config[/size][/b]
@@ -176,26 +151,6 @@ Mods that show item or building pictures can get them from one place in the load
 [*]On a game build whose version object map has no rows for the texture layout, pictures show as placeholders.
 [/list]
 
-[b][size=4]Server rules[/size][/b] ✦
-
-A plugin lists its features (a map overlay, a cheat, a new panel) so the loader can switch one off without switching the whole plugin off. A game update does that on its own. A server can do it too, for a feature it does not want on it.
-[list]
-[*]The server keeps a deny list of plugin and feature pairs. A feature on the list is off, whatever the game build allows. A feature the game build already turned off stays off either way. The list is kept in memory and is empty at every start.
-[*]What a player sees: the feature's controls on the plugin's config page are greyed with "<feature> is off: turned off by this server", the plugin shows as [b]Loaded (1 off)[/b], and ModLoader.log says the feature was turned off by this server, and later turned back on. No pop-up opens, and the plugin keeps running without the feature.
-[*]The server sends the list to every player whose mod loader sent its feature list, and again when it changes. Leaving the server gives the features back. A player on a server whose mod loader is older gets no list, and ModLoader.log says so once.
-[*]A player's mod loader also tells the server which game build it runs. When both builds are known and differ, the server's ModLoader.log gets one warning per join. Nothing is refused, and an older mod loader that sends no build is never reported.
-[/list]
-
-[b]features[/b] on the server console or the client's developer console:
-[list]
-[*][b]features[/b] lists every feature the loaded plugins declared and whether it is [i]on[/i], [i]off: build[/i] or [i]off: server[/i], then the deny list
-[*][b]features hostoff <plugin> <id>[/b] adds one feature to the list; the plugin is the name [b]plugins[/b] shows, the id is the one [b]features[/b] shows
-[*][b]features hostclear[/b] empties the list
-[*][b]features hostmessage <text>[/b] sets the text players get with the list (empty text clears it)
-[/list]
-
-For server plugin authors (plugin interface v79, ModLoader 1.27.0 or newer): a server plugin can set the rules from text, for everyone or for one player, one rule per line ([i]default=allow|deny[/i], [i]message=<text>[/i], [i]Plugin.feature=allow|deny[/i], [i]Plugin.*=allow|deny[/i]). It can require a minimum ModLoader version and a minimum version per mod ([i]loader=1.27.0[/i], [i]Plugin=0.11.0[/i], [i]Plugin=wire[/i]); when a player is below, the plugin is called once per join with one line of plain words to show them. The loader never removes anyone: the plugin decides. Players with no mod loader are never checked, and a dev build or a version the loader cannot read is never below. A plugin can also read what a player's loader reported. AskAdmin opens a prompt on a player's screen and the plugin checks the code; the loader does not judge the code and never logs it. These calls do nothing for a server host until a server plugin uses them. The calls do nothing on a client and warn once. A plugin that exports [b]GetPluginWireInfo[/b] says which other versions of itself exchange data with it, so a version bump no longer stops its packets.
-
 [b][size=4]Developer console and server console[/size][/b]
 
 The [b]~[/b] key opens the developer console over the top of the screen; it takes game input while open. Up and Down walk your history. A line the mod loader does not know goes to the game's own console; prefix [b]![/b] to send it there only.
@@ -206,7 +161,7 @@ A dedicated server has no UI. Launch it with [b]-console[/b] for a console windo
 [list]
 [*][b]help [command][/b], [b]plugins[/b] (every plugin, version and state), [b]version[/b], [b]clear[/b]
 [*][b]reload[/b], [b]unload[/b], [b]load[/b] [i]<target>[/i], [b]rescan[/b] (load plugin DLLs added since startup)
-[*][b]features[/b] (every plugin feature and its state, and the server's deny list; see Server rules), [b]hookfailures[/b] (plugins whose hook patterns did not resolve), [b]hooklist[/b] (every detoured address and who shares it), [b]preload[/b] (what happened to the DLLs in Preload at startup)
+[*][b]hookfailures[/b] (plugins whose hook patterns did not resolve), [b]hooklist[/b] or [b]hooks[/b] (every detoured address and who shares it), [b]preload[/b] (what happened to the DLLs in Preload at startup)
 [*][b]loglevel [level][/b], or [b]loglevel <plugin or *> <level or default>[/b] — runtime only
 [*][b]pak[/b] — mount and unmount paks, and load, spawn or preview assets from them
 [*][b]clients [n][/b] (connected clients and the plugins they reported), [b]nettest [bytes][/b] (round-trip a payload to test fragmentation), [b]stop [force][/b] (server only)
@@ -255,7 +210,7 @@ The ZIP is already laid out correctly, so extract it directly into that folder. 
 
 The mod loader carries a version map: for each game build it lists where the functions and game data it and its plugins read are. A listed build runs with no mod loader update. Plugins that take their game data from the version map run on any listed build; one that does not loads only on the build it was made for.
 
-On a client with Auto Updates on, the mod loader can read a newer version map from a signed file on its GitHub releases (version-map-client.v1.txt, attached to each release, starting with v1.23.2). It checks the signature before reading anything else in the file, and keeps the last good copy in [i]ModLoader\version-map-client.v1.cache[/i]. It looks for a newer one at every start and uses it on that start; with no network the kept copy is used. The version map is read once at startup, after that check. A dedicated server reads its own, separate file the same way (version-map-server.v1.txt, kept as [i]ModLoader\version-map-server.v1.cache[/i]); a client never reads the server's file and a server never reads the client's. The Server release build carries the file's address, [b]Enabled=0[/b] under [b][AutoUpdate][/b] stops that request too, and a server build made without an address fetches nothing and says so in ModLoader.log.
+On a client with Auto Updates on, the mod loader can read a newer version map from a signed file on its GitHub releases (version-map-client.v1.txt, attached to each release, starting with v1.23.2). It checks the signature before reading anything else in the file, and keeps the last good copy in [i]ModLoader\version-map-client.v1.cache[/i]. It looks for a newer one at every start and uses it on that start; with no network the kept copy is used. The version map is read once at startup, after that check. A dedicated server reads its own, separate file the same way (version-map-server.v1.txt, kept as [i]ModLoader\version-map-server.v1.cache[/i]); a client never reads the server's file and a server never reads the client's. The Server release build carries the file's address, [b]Enabled=0[/b] under [b][AutoUpdate][/b] stops that request too, and a server build made without an address fetches nothing and says so in ModLoader.log. A game build is taken from the server's file only when the build number, the exe's time stamp and its image size all match. The server waits at most 8 seconds for its file.
 
 On a client, a game build the version map has no rows for yet does not switch the mod loader off. It runs on the values of the newest build the version map lists and checks each one against your game before using it: a function must be found exactly once and be the kind of place it is expected to be, an address must sit in the right part of the game's code or data, and a class member and its size are taken from the game itself. Something nothing in the game can confirm waits for that build's rows. A mod or feature that needs something that did not check out is switched off, and the window at the main menu says which. Once the version map has rows for your build, the check at the start finds them and they are used instead, on that start; with Auto Updates off that takes a mod loader update.
 
@@ -266,9 +221,19 @@ At startup the loader also checks that the game classes it reads are laid out as
 Even when the version map decides where a plugin's function is, the mod loader checks the plugin's own pattern against the running game once and writes a warning to ModLoader.log if it matches nowhere or in two or more places. The plugin still loads; the warning lets its author find a pattern that only works because the version map covers for it. ✦ The loader's pattern scan cache is now kept per game exe (version, build timestamp and size), so a rebuilt exe with the same version string rescans instead of trusting an old result. ✦
 
 [b][size=4]Installing Plugins[/size][/b]
-The mod loader ships with no plugins. Download the ones you want and drop their .dll into [i]ModLoader\Plugins\[/i]. Client plugins only load on a client, server plugins only on a dedicated server; the window says so if you get one the wrong way round. If a plugin has an Enabled setting, it can be turned on in the Config tab, or in its .ini under [i]Plugins\config\[/i]. This mod loader accepts plugin interface 70 to 79.
+The mod loader ships with no plugins. Download the ones you want and drop their .dll into [i]ModLoader\Plugins\[/i]. Client plugins only load on a client, server plugins only on a dedicated server; the window says so if you get one the wrong way round. If a plugin has an Enabled setting, it can be turned on in the Config tab, or in its .ini under [i]Plugins\config\[/i]. This mod loader accepts plugin interface 70 to 83.
 
 If a plugin ships a .json file alongside its .dll, it can update itself: the mod loader checks for a new version at startup and downloads it. The Plugins tab marks those with a green dot (amber means the plugin has no update manifest and has to be updated by hand). Auto-updating can be turned off in the Settings tab.
+
+[b][size=4]If you use Vortex[/size][/b]
+The mod loader can update plugins and itself. If that replaces a file Vortex installed, Vortex asks about it in a window called [b]External Changes[/b] the next time it deploys.
+[list]
+[*]To keep the update, choose [b]Save change (use deployed file)[/b] for each updated mod, then [b]Confirm[/b]
+[*]Don't choose [b]Revert change (use staging file)[/b] or [b]Revert all changes[/b]: reverting restores the old file from Vortex's staging folder
+[*]The window starts on [b]Use newer file[/b]. That should keep the update too, since the updated file is the newer one
+[/list]
+You may also see this reminder from the mod loader after such an update:
+[quote]Vortex manages these files. When Vortex shows External Changes, choose "Save change (use deployed file)" for each updated mod, then Confirm. Revert would undo this update.[/quote]
 
 [b][size=4]Linux Users[/size][/b]
 If the modloader isnt working, you may have to set the following envrionment variable via the startup parameters in Steam:
